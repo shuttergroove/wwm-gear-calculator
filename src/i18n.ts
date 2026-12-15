@@ -1,6 +1,7 @@
 import type * as v from "valibot"
 
 import { developmentModeStorageKey, localeStorageKey } from "./application/persistence/keys"
+import { liteCopy, liteEdition } from "./liteEdition"
 import { getPersistentItem, setPersistentItem } from "./persistentStorage"
 import { localeManifestSchema, localeMessagesSchema, type LocaleManifest, type LocaleMessages } from "./schemas/http"
 import { validateUnknown } from "./schemas/json"
@@ -109,7 +110,7 @@ async function loadLocale(locale: string) {
       .map(([key, english]) => [english, activeMessages[key] ?? english]),
   )
   document.documentElement.lang = locale
-  document.title = t("ui.app.documentTitle")
+  document.title = liteEdition ? liteCopy.documentTitle : t("ui.app.documentTitle")
 }
 
 export async function initializeI18n() {

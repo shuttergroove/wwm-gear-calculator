@@ -990,10 +990,10 @@ function Workspace({
       <footer className="page-footer">
         <span>{t("ui.app.authorGreydustWwmIgnGreydustDiscord")}</span>
         <div className="page-footer-policies">
-          <a href={`${import.meta.env.BASE_URL}privacy.html`} hrefLang="en">
+          <a href={liteEdition ? liteCopy.privacyUrl : `${import.meta.env.BASE_URL}privacy.html`} hrefLang="en">
             {t("ui.app.privacyPolicy")}
           </a>
-          <a href={`${import.meta.env.BASE_URL}terms.html`} hrefLang="en">
+          <a href={liteEdition ? liteCopy.termsUrl : `${import.meta.env.BASE_URL}terms.html`} hrefLang="en">
             {t("ui.app.termsOfService")}
           </a>
         </div>

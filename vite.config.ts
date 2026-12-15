@@ -8,6 +8,12 @@ import { imagetools } from "vite-imagetools"
 import { alias } from "./aliases.js"
 
 const buildVersion = randomUUID()
+// The lite edition (npm run build:lite) is hosted by another site: it ships only the app page,
+// under that site's own title, and links to that site's policies instead of these pages.
+const liteEdition = process.env.VITE_WBM_LITE === "1"
+const liteTitle = "WWM Gear Calculator | Shuttergroove"
+const liteDescription =
+  "Free Where Winds Meet gear calculator: import your gear, see which stats to retune and compare new pieces by DPS. Lite edition of Where Builds Meet by greydust."
 
 export default defineConfig(({ command }) => ({
   // Calculation probes create separate Vite servers with the default cache path.
@@ -17,6 +23,18 @@ export default defineConfig(({ command }) => ({
   plugins: [
     react(),
     imagetools(),
+    {
+      name: "lite-edition-html",
+      transformIndexHtml(html) {
+        if (!liteEdition) return html
+        return html
+          .replace(/<title>[^<]*<\/title>/, `<title>${liteTitle}</title>`)
+          .replace(
+            /<meta name="description" content="[^"]*" \/>/,
+            `<meta name="description" content="${liteDescription}" />`,
+          )
+      },
+    },
     {
       name: "deployment-version",
       generateBundle() {
@@ -30,8 +48,12 @@ export default defineConfig(({ command }) => ({
     rollupOptions: {
       input: {
         app: resolve(import.meta.dirname, "index.html"),
-        privacy: resolve(import.meta.dirname, "privacy.html"),
-        terms: resolve(import.meta.dirname, "terms.html"),
+        ...(liteEdition
+          ? {}
+          : {
+              privacy: resolve(import.meta.dirname, "privacy.html"),
+              terms: resolve(import.meta.dirname, "terms.html"),
+            }),
       },
       output: {
         manualChunks(id) {

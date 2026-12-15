@@ -5,7 +5,8 @@ import type { WorkspaceTab } from "@/application/shell/tabRouting"
  * engine but shows only the Main (stats and stat priority) and Build (gear) tabs. Every number it
  * shows comes from the same shared pipeline as the full site.
  */
-export const liteEdition = import.meta.env.VITE_WBM_LITE === "1"
+// Optional chaining: some tests bundle modules that reach this file without a Vite env object.
+export const liteEdition = import.meta.env?.VITE_WBM_LITE === "1"
 
 export function liteTab(tab: WorkspaceTab): WorkspaceTab {
   if (!liteEdition) return tab
@@ -25,4 +26,7 @@ export const liteCopy = {
   fullSiteName: "Where Builds Meet",
   fullSiteUrl: "https://greydust.github.io/where-builds-meet/",
   introAfter: " by greydust, using the same calculation engine.",
+  documentTitle: "WWM Gear Calculator | Shuttergroove",
+  privacyUrl: "https://www.shuttergroove.com/privacy-policy/",
+  termsUrl: "https://www.shuttergroove.com/terms-of-use/",
 }
