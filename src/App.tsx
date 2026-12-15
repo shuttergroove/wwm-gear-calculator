@@ -79,6 +79,7 @@ import {
   type BuildSetupOverrides,
 } from "./gear"
 import { gameText, getLocale, getLocaleDisplayName, getSupportedLocales, isLocaleWip, selectLocale, t } from "./i18n"
+import { liteCopy, liteEdition, liteTab } from "./liteEdition"
 import { publishNotice } from "./notices"
 import { resolvePathWorkspaceSelection } from "./pathWorkspace"
 import {
@@ -279,7 +280,7 @@ function Workspace({
   const appearance = useSettingsStore(state => state.appearance)
   const setAppearance = useSettingsStore(state => state.setAppearance)
   const devMode = useSettingsStore(state => state.devMode)
-  const activeTab: WorkspaceTab = !devMode && requestedTab === "skills" ? "main" : requestedTab
+  const activeTab: WorkspaceTab = liteTab(!devMode && requestedTab === "skills" ? "main" : requestedTab)
   if (activeTab === "simulation" && !simulationMounted) setSimulationMounted(true)
   if (activeTab === "rotations" && !rotationsMounted) setRotationsMounted(true)
 
@@ -702,27 +703,39 @@ function Workspace({
               <img src={brandLogo} alt="" />
             </span>
             <div>
-              <h1>{t("ui.app.whereBuildsMeet")}</h1>
-              <p className="intro">{t("ui.app.buildSimulateAndOptimizeForWhereWindsMeet")}</p>
+              <h1>{liteEdition ? liteCopy.title : t("ui.app.whereBuildsMeet")}</h1>
+              {liteEdition ? (
+                <p className="intro">
+                  {liteCopy.introBefore}
+                  <a href={liteCopy.fullSiteUrl} target="_blank" rel="noreferrer">
+                    {liteCopy.fullSiteName}
+                  </a>
+                  {liteCopy.introAfter}
+                </p>
+              ) : (
+                <p className="intro">{t("ui.app.buildSimulateAndOptimizeForWhereWindsMeet")}</p>
+              )}
             </div>
           </div>
           <div className="page-header-controls">
-            <label className="header-field character-selector" htmlFor="header-character">
-              <span>{t("ui.character.character")}</span>
-              <Select
-                className="header-select"
-                id="header-character"
-                name="character"
-                value={characterId}
-                onChange={event => onSelectCharacter(event.currentTarget.value)}
-              >
-                {roster.characters.map(entry => (
-                  <option key={entry.id} value={entry.id}>
-                    {characterDisplayName(entry)}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            {!liteEdition && (
+              <label className="header-field character-selector" htmlFor="header-character">
+                <span>{t("ui.character.character")}</span>
+                <Select
+                  className="header-select"
+                  id="header-character"
+                  name="character"
+                  value={characterId}
+                  onChange={event => onSelectCharacter(event.currentTarget.value)}
+                >
+                  {roster.characters.map(entry => (
+                    <option key={entry.id} value={entry.id}>
+                      {characterDisplayName(entry)}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            )}
             <label className="header-field language-selector" htmlFor="header-language">
               <span>{t("ui.app.language")}</span>
               <Select
@@ -753,17 +766,19 @@ function Workspace({
             >
               {isDarkMode ? <IconSun stroke={1.9} aria-hidden /> : <IconMoon stroke={1.9} aria-hidden />}
             </button>
-            <div className="header-actions">
-              <Button
-                className="account-button"
-                variant="secondary"
-                data-signed-in={account.email ? "true" : undefined}
-                disabled={account.busy || account.loadingIdentity}
-                onClick={account.email ? account.signOut : account.connect}
-              >
-                {account.email ? t("ui.account.signOut") : t("ui.account.signIn")}
-              </Button>
-            </div>
+            {!liteEdition && (
+              <div className="header-actions">
+                <Button
+                  className="account-button"
+                  variant="secondary"
+                  data-signed-in={account.email ? "true" : undefined}
+                  disabled={account.busy || account.loadingIdentity}
+                  onClick={account.email ? account.signOut : account.connect}
+                >
+                  {account.email ? t("ui.account.signOut") : t("ui.account.signIn")}
+                </Button>
+              </div>
+            )}
           </div>
         </header>
         <div className="workspace-bar">
@@ -786,61 +801,65 @@ function Workspace({
             >
               {t("ui.app.build")}
             </Tab>
-            <Tab
-              active={activeTab === "breakdown"}
-              aria-current={activeTab === "breakdown" ? "page" : undefined}
-              onClick={() => setActiveTab("breakdown")}
-            >
-              {t("ui.app.dpsBreakdown", {
-                dps: activeResult?.metrics.hps ? `${t("system.dps")} / ${t("system.hps")}` : t("system.dps"),
-              })}
-            </Tab>
-            <Tab
-              active={activeTab === "rotations"}
-              aria-current={activeTab === "rotations" ? "page" : undefined}
-              onPointerEnter={() => void loadRotationEditorTab().catch(() => undefined)}
-              onFocus={() => void loadRotationEditorTab().catch(() => undefined)}
-              onClick={() => {
-                setRotationsMounted(true)
-                setActiveTab("rotations")
-              }}
-            >
-              {t("ui.app.rotationEditor")}
-            </Tab>
-            <Tab
-              active={activeTab === "simulation"}
-              aria-current={activeTab === "simulation" ? "page" : undefined}
-              onClick={() => {
-                setSimulationMounted(true)
-                setActiveTab("simulation")
-              }}
-            >
-              {t("ui.app.simulation")}
-            </Tab>
-            <Tab
-              active={activeTab === "characters"}
-              aria-current={activeTab === "characters" ? "page" : undefined}
-              onClick={() => setActiveTab("characters")}
-            >
-              {t("ui.character.character")}
-            </Tab>
-            {devMode && (
-              <Tab
-                active={activeTab === "skills"}
-                aria-current={activeTab === "skills" ? "page" : undefined}
-                modified={skillEditorModified}
-                onClick={() => setActiveTab("skills")}
-              >
-                {t("ui.app.skillEditor")}
-              </Tab>
+            {!liteEdition && (
+              <>
+                <Tab
+                  active={activeTab === "breakdown"}
+                  aria-current={activeTab === "breakdown" ? "page" : undefined}
+                  onClick={() => setActiveTab("breakdown")}
+                >
+                  {t("ui.app.dpsBreakdown", {
+                    dps: activeResult?.metrics.hps ? `${t("system.dps")} / ${t("system.hps")}` : t("system.dps"),
+                  })}
+                </Tab>
+                <Tab
+                  active={activeTab === "rotations"}
+                  aria-current={activeTab === "rotations" ? "page" : undefined}
+                  onPointerEnter={() => void loadRotationEditorTab().catch(() => undefined)}
+                  onFocus={() => void loadRotationEditorTab().catch(() => undefined)}
+                  onClick={() => {
+                    setRotationsMounted(true)
+                    setActiveTab("rotations")
+                  }}
+                >
+                  {t("ui.app.rotationEditor")}
+                </Tab>
+                <Tab
+                  active={activeTab === "simulation"}
+                  aria-current={activeTab === "simulation" ? "page" : undefined}
+                  onClick={() => {
+                    setSimulationMounted(true)
+                    setActiveTab("simulation")
+                  }}
+                >
+                  {t("ui.app.simulation")}
+                </Tab>
+                <Tab
+                  active={activeTab === "characters"}
+                  aria-current={activeTab === "characters" ? "page" : undefined}
+                  onClick={() => setActiveTab("characters")}
+                >
+                  {t("ui.character.character")}
+                </Tab>
+                {devMode && (
+                  <Tab
+                    active={activeTab === "skills"}
+                    aria-current={activeTab === "skills" ? "page" : undefined}
+                    modified={skillEditorModified}
+                    onClick={() => setActiveTab("skills")}
+                  >
+                    {t("ui.app.skillEditor")}
+                  </Tab>
+                )}
+                <Tab
+                  active={activeTab === "settings"}
+                  aria-current={activeTab === "settings" ? "page" : undefined}
+                  onClick={() => setActiveTab("settings")}
+                >
+                  {t("ui.app.settings")}
+                </Tab>
+              </>
             )}
-            <Tab
-              active={activeTab === "settings"}
-              aria-current={activeTab === "settings" ? "page" : undefined}
-              onClick={() => setActiveTab("settings")}
-            >
-              {t("ui.app.settings")}
-            </Tab>
           </nav>
           {layoutMode === "pc" && projectLinks}
         </div>

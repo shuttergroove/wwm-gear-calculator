@@ -198,6 +198,11 @@
     line-height: 1.25;
   }
 
+  .page-brand .intro a {
+    color: inherit;
+    font-weight: 600;
+  }
+
   .page-brand-mark {
     display: grid;
     inline-size: 3.25rem;

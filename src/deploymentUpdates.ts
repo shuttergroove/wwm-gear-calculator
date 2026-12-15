@@ -50,7 +50,11 @@ export function startDeploymentUpdates() {
     if (checking || stopped || document.visibilityState === "hidden") return
     checking = true
     try {
-      const url = new URL(`${import.meta.env.BASE_URL}version.json`, window.location.origin)
+      const url = new URL(
+        `${import.meta.env.BASE_URL}version.json`,
+        // A relative base (the lite edition's "./") resolves against the page, not the origin root.
+        import.meta.env.BASE_URL.startsWith("/") ? window.location.origin : document.baseURI,
+      )
       url.searchParams.set("check", String(Date.now()))
       const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) })
       if (!response.ok) return

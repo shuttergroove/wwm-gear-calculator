@@ -25,7 +25,7 @@ export default defineConfig(({ command }) => ({
     },
   ],
   define: { __APP_VERSION__: JSON.stringify(buildVersion) },
-  base: command === "build" ? "/where-builds-meet/" : "/",
+  base: command === "build" ? (process.env.WBM_BASE ?? "/where-builds-meet/") : "/",
   build: {
     rollupOptions: {
       input: {

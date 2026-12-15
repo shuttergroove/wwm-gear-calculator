@@ -66,6 +66,7 @@ import {
   type GearSlot,
 } from "@/gear"
 import { dataText, gameText, getLocale, t } from "@/i18n"
+import { liteEdition } from "@/liteEdition"
 import { publishNotice, dismissNotice } from "@/notices"
 import { createOfficialGearBookmarklet } from "@/officialGearBookmarklet"
 import type { OfficialGearImport } from "@/officialGearImport"
@@ -771,14 +772,17 @@ export default function BuildTab({
                 hidden
               />
             </div>
-            <UidImport
-              disabled={Boolean(optimization)}
-              weapons={weapons}
-              onReview={(loadout, verified) => {
-                dismissNotice("official-import")
-                reviewLoadout(loadout, verified ? "verifiedUid" : "uid")
-              }}
-            />
+            {/* The lite edition does not call the full site's UID lookup service. */}
+            {!liteEdition && (
+              <UidImport
+                disabled={Boolean(optimization)}
+                weapons={weapons}
+                onReview={(loadout, verified) => {
+                  dismissNotice("official-import")
+                  reviewLoadout(loadout, verified ? "verifiedUid" : "uid")
+                }}
+              />
+            )}
             <Button
               className="build-official-import-button"
               variant="secondary"

@@ -7,3 +7,4 @@ node_modules/
 working/
 
 .env.local
+dist-lite

@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "npm run i18n:check && npm run test && npm run typecheck && npm run build:bundle",
     "build:bundle": "vite build",
+    "build:lite": "VITE_WBM_LITE=1 WBM_BASE=./ vite build --outDir dist-lite",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "lint": "oxlint && oxlint -c src/ui/.oxlintrc.json src/ui && oxlint -c src/features/simulation/.oxlintrc.json src/features/simulation && stylelint \"src/**/*.css\"",
