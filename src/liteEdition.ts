@@ -29,4 +29,6 @@ export const liteCopy = {
   documentTitle: "WWM Gear Calculator | Shuttergroove",
   privacyUrl: "https://www.shuttergroove.com/privacy-policy/",
   termsUrl: "https://www.shuttergroove.com/terms-of-use/",
+  sourceName: "Source code (GPL-3.0)",
+  sourceUrl: "https://github.com/shuttergroove/wwm-gear-calculator",
 }

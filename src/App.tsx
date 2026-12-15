@@ -996,6 +996,11 @@ function Workspace({
           <a href={liteEdition ? liteCopy.termsUrl : `${import.meta.env.BASE_URL}terms.html`} hrefLang="en">
             {t("ui.app.termsOfService")}
           </a>
+          {liteEdition && (
+            <a href={liteCopy.sourceUrl} target="_blank" rel="noreferrer">
+              {liteCopy.sourceName}
+            </a>
+          )}
         </div>
         <span className="page-footer-accuracy">
           {t("ui.app.accuracyMatters")}{" "}
