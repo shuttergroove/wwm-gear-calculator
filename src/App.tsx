@@ -705,13 +705,7 @@ function Workspace({
             <div>
               <h1>{liteEdition ? liteCopy.title : t("ui.app.whereBuildsMeet")}</h1>
               {liteEdition ? (
-                <p className="intro">
-                  {liteCopy.introBefore}
-                  <a href={liteCopy.fullSiteUrl} target="_blank" rel="noreferrer">
-                    {liteCopy.fullSiteName}
-                  </a>
-                  {liteCopy.introAfter}
-                </p>
+                <p className="intro">{liteCopy.intro}</p>
               ) : (
                 <p className="intro">{t("ui.app.buildSimulateAndOptimizeForWhereWindsMeet")}</p>
               )}

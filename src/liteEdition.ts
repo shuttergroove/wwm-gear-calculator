@@ -19,13 +19,11 @@ export function liteTab(tab: WorkspaceTab): WorkspaceTab {
   }
 }
 
-/** English-only header copy for the lite edition, crediting the full site. */
+/** English-only header copy for the lite edition; the footer keeps the author credit. */
 export const liteCopy = {
   title: "WWM Gear Calculator",
-  introBefore: "Lite edition of ",
-  fullSiteName: "Where Builds Meet",
-  fullSiteUrl: "https://greydust.github.io/where-builds-meet/",
-  introAfter: " by greydust, using the same calculation engine.",
+  intro:
+    "Plan and optimize your Where Winds Meet gear with our gear calculator. Compare equipment stats, fine-tune attributes, and create your ideal character build.",
   documentTitle: "WWM Gear Calculator | Shuttergroove",
   privacyUrl: "https://www.shuttergroove.com/privacy-policy/",
   termsUrl: "https://www.shuttergroove.com/terms-of-use/",
