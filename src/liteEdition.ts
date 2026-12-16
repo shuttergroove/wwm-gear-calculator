@@ -24,7 +24,7 @@ export const liteCopy = {
   title: "WWM Gear Calculator",
   intro:
     "Plan and optimize your Where Winds Meet gear with our gear calculator. Compare equipment stats, fine-tune attributes, and create your ideal character build.",
-  documentTitle: "WWM Gear Calculator | Shuttergroove",
+  documentTitle: "Where Winds Meet Gear Calculator - Optimize Your Build",
   privacyUrl: "https://www.shuttergroove.com/privacy-policy/",
   termsUrl: "https://www.shuttergroove.com/terms-of-use/",
   sourceName: "Source code (GPL-3.0)",

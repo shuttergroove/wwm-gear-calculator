@@ -11,9 +11,9 @@ const buildVersion = randomUUID()
 // The lite edition (npm run build:lite) is hosted by another site: it ships only the app page,
 // under that site's own title, and links to that site's policies instead of these pages.
 const liteEdition = process.env.VITE_WBM_LITE === "1"
-const liteTitle = "WWM Gear Calculator | Shuttergroove"
+const liteTitle = "Where Winds Meet Gear Calculator - Optimize Your Build"
 const liteDescription =
-  "Free Where Winds Meet gear calculator: import your gear, see which stats to retune and compare new pieces by DPS. Lite edition of Where Builds Meet by greydust."
+  "Use the Where Winds Meet Gear Calculator to plan your gear, compare stats, optimize equipment, and build the perfect character for your playstyle."
 
 export default defineConfig(({ command }) => ({
   // Calculation probes create separate Vite servers with the default cache path.
