@@ -1,0 +1,90 @@
+name: Deploy to shuttergroove.com
+
+# Builds the lite edition and copies it to the VPS folder behind
+# https://www.shuttergroove.com/tools/wwm-gear-calculator/ over SSH.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   SSH_HOST         server address, e.g. 203.0.113.10
+#   SSH_PORT         SSH port (optional, default 22)
+#   SSH_USER         the deploy user
+#   SSH_PRIVATE_KEY  the deploy user's private key (the whole file)
+#   SSH_KNOWN_HOSTS  the server's host key line(s), from: ssh-keyscan -p PORT HOST
+#   DEPLOY_PATH      the calculator folder, e.g. /var/www/shuttergroove/tools/wwm-gear-calculator
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-shuttergroove
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the deploy settings
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_PATH; do
+            if [ -z "${!name}" ]; then echo "::error::Secret $name is not set."; exit 1; fi
+          done
+          # rsync --delete removes files in the target folder that the build does not have,
+          # so refuse any folder other than the calculator's own.
+          case "${DEPLOY_PATH%/}" in
+            */tools/wwm-gear-calculator) ;;
+            *) echo "::error::DEPLOY_PATH must end in /tools/wwm-gear-calculator"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests
+        run: npx vitest run
+
+      - name: Build the lite edition
+        run: npm run build:lite
+
+      - name: Set up SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Copy to the server
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          rsync -rlz --checksum --delete-after --chmod=D755,F644 \
+            -e "ssh -i ~/.ssh/deploy_key -p ${SSH_PORT:-22} -o StrictHostKeyChecking=yes" \
+            dist-lite/ "$SSH_USER@$SSH_HOST:${DEPLOY_PATH%/}/"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
