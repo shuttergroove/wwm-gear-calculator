@@ -8,25 +8,104 @@
 .seo-content {
   box-sizing: border-box;
   inline-size: 100%;
-  max-inline-size: 60rem;
+  max-inline-size: 66rem;
   margin-inline: auto;
-  padding: 3rem 1rem;
+  padding: 3rem 1rem 3.5rem;
   color: var(--text);
-  line-height: 1.7;
+  line-height: 1.6;
+}
+
+.seo-content :is(h2, h3, p, ol, ul) {
+  margin: 0;
+  padding: 0;
 }
 
 .seo-content h2 {
-  margin-block: 2rem 0.75rem;
-  font-size: 1.5rem;
+  margin-block: 2.5rem 1rem;
+  font-size: 1.25rem;
   line-height: 1.3;
 }
 
 .seo-content h3 {
-  margin-block: 1.5rem 0.5rem;
-  font-size: 1.125rem;
+  margin-block-end: 0.25rem;
+  font-size: 1rem;
 }
 
-.seo-content a {
-  color: inherit;
-  text-decoration: underline;
+.seo-content p {
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+.seo-intro {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 2.5rem;
+  text-align: center;
+}
+
+.seo-content .seo-intro h2 {
+  margin-block: 0 0.5rem;
+  color: var(--primary);
+  font-size: 1.75rem;
+}
+
+/* Steps, feature cards and guide links share one card look. */
+.seo-content :is(.seo-steps, .seo-cards, .seo-guides) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  list-style: none;
+}
+
+.seo-content :is(.seo-steps > li, .seo-cards > div, .seo-faq details, .seo-guides a) {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+}
+
+.seo-steps {
+  counter-reset: seo-step;
+}
+
+.seo-steps > li::before {
+  counter-increment: seo-step;
+  content: counter(seo-step);
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  margin-block-end: 0.75rem;
+  border-radius: 50%;
+  background: var(--primary-fill);
+  color: var(--primary-contrast);
+  font-weight: 700;
+}
+
+.seo-faq {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.seo-faq summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.seo-faq details p {
+  margin-block-start: 0.5rem;
+}
+
+.seo-guides a {
+  display: block;
+  block-size: 100%;
+  box-sizing: border-box;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.seo-guides a:hover,
+.seo-guides a:focus-visible {
+  border-color: var(--primary);
+  color: var(--primary);
 }
