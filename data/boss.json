@@ -1,15 +1,18 @@
 [
-  { "id": "Dummy", "name": "Dummy", "type": "Dummy", "attackPattern": [] },
+  { "id": "Player", "name": "Player", "type": "Player", "hitboxRadius": 0.5, "attackPattern": [] },
+  { "id": "Dummy", "name": "Dummy", "type": "Dummy", "hitboxRadius": 0.5, "attackPattern": [] },
   {
     "id": "DummyAttack",
     "name": "Dummy (Attack)",
     "type": "Dummy",
+    "hitboxRadius": 0.5,
     "attackPattern": [{ "firstDelay": 5.5, "interval": 6, "count": 2, "damage": 200 }]
   },
   {
     "id": "SwordTrialDummy",
     "name": "Sword Trial",
     "type": "Dummy",
+    "hitboxRadius": 0.5,
     "attackPattern": [],
     "maxHP": 12572847.6,
     "qi": {
@@ -26,6 +29,7 @@
     "id": "HerosRealmDummy",
     "name": "Hero's Realm",
     "type": "Dummy",
+    "hitboxRadius": 0.5,
     "attackPattern": [],
     "maxHP": 45291951,
     "qi": {
@@ -82,5 +86,7 @@
       "recoveryImmunity": 4
     }
   },
-  { "id": "Peng", "name": "Peng", "type": "Boss", "attackPattern": [], "maxHP": 91791687.36 }
+  { "id": "Peng", "name": "Peng", "type": "Boss", "attackPattern": [], "maxHP": 91791687.36 },
+  { "id": "GuoXin", "name": "Guo Xin", "type": "Boss", "attackPattern": [], "maxHP": 46491145.14 },
+  { "id": "MoongazingMaiden", "name": "Moongazing Maiden", "type": "Boss", "attackPattern": [], "maxHP": 51311451.4 }
 ]

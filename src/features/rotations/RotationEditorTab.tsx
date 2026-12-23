@@ -22,6 +22,8 @@ import {
   type SetStateAction,
 } from "react"
 
+import { EditorExtension } from "@/access/EditorExtension"
+import { logout, useAccess } from "@/access/session"
 import {
   innerWayConditionsFor,
   innerWayEffectRulesFor,
@@ -118,6 +120,8 @@ import { ExportSelection, TransferSelectionDialog } from "@/features/transfer/Ex
 import { transferItemGroup } from "@/features/transfer/transferItemGroup"
 import { gameText, getLocale, t } from "@/i18n"
 import { publishNotice, dismissNotice } from "@/notices"
+import { reorderVisible } from "@/reorder"
+import { ReorderList, ReorderRow } from "@/ReorderList"
 import { displayEntryKey, visibleTimelineEffects } from "@/rotationDisplay"
 import {
   attachedEventPhase,
@@ -154,6 +158,51 @@ import { type WeaponId } from "@/types"
 import { Button } from "@/ui/Button"
 import { CalculationStatus } from "@/ui/CalculationStatus"
 import { NumberInput } from "@/ui/NumberInput"
+
+function SkillWalkControl({
+  goal,
+  onChange,
+}: {
+  goal: number | null | undefined
+  onChange?: (distance: number | null) => void
+}) {
+  if (!onChange) {
+    return (
+      <span className="rotation-walk-summary">
+        {goal == null ? t("ui.app.standStill") : `${t("ui.app.moveTo")} ${formatNumber(goal)}${t("ui.app.m")}`}
+      </span>
+    )
+  }
+  return (
+    <span className="rotation-walk-control">
+      <select
+        className="rotation-effect-select"
+        aria-label={t("ui.app.distance")}
+        value={goal == null ? "stand" : "move"}
+        onChange={event => onChange(event.currentTarget.value === "move" ? 1.5 : null)}
+      >
+        <option value="move">{t("ui.app.moveTo")}</option>
+        <option value="stand">{t("ui.app.standStill")}</option>
+      </select>
+      {goal != null && (
+        <span className="rotation-distance-input-wrap">
+          <NumberInput
+            className="rotation-event-time"
+            min={0}
+            step="any"
+            allowEmpty
+            aria-label={t("ui.app.distanceAfterMove")}
+            value={goal}
+            onCommit={value => {
+              if (value !== undefined && value !== goal) onChange(value)
+            }}
+          />
+          <span>{t("ui.app.m")}</span>
+        </span>
+      )}
+    </span>
+  )
+}
 
 function rotationEntryDisplayName(entry: RotationEntry) {
   const name = entry.rotation.name || t("ui.app.unnamedRotation")
@@ -480,6 +529,11 @@ export function RotationEditorTab({
   const baselineRequestSequenceRef = useRef(0)
   const graduationFingerprintRef = useRef<string | null>(null)
   const [readableDialogOpen, setReadableDialogOpen] = useState(false)
+  const { view } = useAccess()
+  const [extensionOpen, setExtensionOpen] = useState(false)
+  const previewOpen = Boolean(extensionOpen && view && active)
+  if (extensionOpen && (!view || !active)) setExtensionOpen(false)
+  const [previewTimeline, setPreviewTimeline] = useState<TimelineRow[]>()
   const [readableCopyStatus, setReadableCopyStatus] = useState("")
   const readableDialogRef = useRef<HTMLDialogElement>(null)
   const readableTextRef = useRef<HTMLTextAreaElement>(null)
@@ -856,7 +910,7 @@ export function RotationEditorTab({
     const draft = eventDistanceDrafts[rowId]
     if (draft === undefined) return
     const distance = Number(draft)
-    if (Number.isFinite(distance)) updateStep(stepIndex, { distance: Math.max(0, Math.floor(distance)) })
+    if (Number.isFinite(distance)) updateStep(stepIndex, { distance: Math.max(0, distance) })
     setEventDistanceDrafts(current => {
       const next = { ...current }
       delete next[rowId]
@@ -1444,15 +1498,16 @@ export function RotationEditorTab({
       else next.add(key)
       return next
     })
-  const showDistanceColumn = useMemo(
-    () =>
-      rotation.steps.some(
-        step =>
-          (step.type === "event" && step.event === "Move") ||
-          (step.type === "skill" && calculationDefinitions.skills[step.skill ?? ""]?.tags?.includes("Distance")),
-      ),
-    [calculationDefinitions, rotation.steps],
-  )
+  const showWalkControls = timeline.some(row => row.kind === "rotation" && row.walkSpeed !== undefined)
+  const showDistanceColumn =
+    showWalkControls ||
+    timeline.some(row => row.distance !== 1 || row.skill?.movement) ||
+    rotation.steps.some(
+      step =>
+        (step.type === "event" && step.event === "Move") ||
+        (step.type === "skill" &&
+          (step.moveTo !== undefined || calculationDefinitions.skills[step.skill ?? ""]?.tags?.includes("Distance"))),
+    )
   const target = bossDefinitionFor(resolveTargetType(rotation))
   const targetProfilesForCategory = targetProfiles.filter(profile => profile.type === target.type)
   const profileId = targetProfilesForCategory.some(profile => profile.id === target.id) ? target.id : ""
@@ -1502,6 +1557,17 @@ export function RotationEditorTab({
       ? [{ resource: "Endurance", label: t("system.resource.endurance") }]
       : []),
   ]
+  function previewResources() {
+    return [
+      { resource: "Vitality", label: t("system.resource.vitality") },
+      { resource: "Endurance", label: t("system.resource.endurance") },
+      ...displayedResources.filter(item => item.resource !== "Endurance"),
+      ...(showHellfireColumn ? [{ resource: "Hellfire", label: t("system.resource.hellfire") }] : []),
+      ...(showZenithColumn ? [{ resource: "SwordsZenith", label: t("system.resource.swordsZenith") }] : []),
+      ...(showNobleWillColumn ? [{ resource: "NobleWill", label: t("system.resource.nobleWill") }] : []),
+      ...(showHeavensWillColumn ? [{ resource: "HeavensWill", label: t("system.resource.heavensWill") }] : []),
+    ]
+  }
   const showVitalityColumn = useMemo(
     () =>
       rotation.steps.some(step => {
@@ -1511,8 +1577,11 @@ export function RotationEditorTab({
       }),
     [calculationDefinitions, rotation.steps],
   )
+  const distanceColumn = showWalkControls
+    ? "minmax(var(--rotation-walk-min), 1fr)"
+    : "minmax(var(--rotation-state-min, 0), 0.7fr)"
   const stateColumnDefs = [
-    showDistanceColumn ? "minmax(var(--rotation-state-min, 0), 0.7fr)" : "",
+    showDistanceColumn ? distanceColumn : "",
     showSelfHPColumn ? "minmax(var(--rotation-state-min, 0), 0.65fr)" : "",
     showTargetHPColumn ? "minmax(var(--rotation-state-min, 0), 0.65fr)" : "",
     showQiColumn ? "minmax(var(--rotation-state-min, 0), 0.65fr)" : "",
@@ -1687,13 +1756,8 @@ export function RotationEditorTab({
     buildRotationCalculationBundle(calculationSubjectFor(rotationRecord)),
   )
 
-  /**
-   * An editor timeline is a preview of one revision, and is deliberately neither held nor shared:
-   * a timeline for an earlier revision is worse than none, because the revision check would accept
-   * it as current. Keyed by rotation alone, an edit made while the previous revision was still
-   * running joined that job instead of dispatching its own, and was handed the rotation as it was.
-   * So every request is its own key, and a number that never repeats is what makes it so.
-   */
+  // Only a complete baseline with the same calculation fingerprint can be shared.
+  // Draft requests keep unique keys so cleanup can never cancel another revision or Main.
   const editorTimelineRequestRef = useRef(0)
   const lastPreviewRotationId = useRef<string | undefined>(undefined)
 
@@ -1711,14 +1775,27 @@ export function RotationEditorTab({
     const run = async () => {
       lastPreviewRotationId.current = requested.id
       try {
-        const result = await useDpsStore
-          .getState()
-          .ensure({
-            kind: "editorTimeline",
-            cacheKey,
-            build: () => calculationBundleFor(requested.rotation),
-            priority: 450,
-          })
+        const store = useDpsStore.getState()
+        const bundle = calculationBundleFor(requested.rotation)
+        if (newSelection) {
+          const fingerprint = rotationBundleFingerprint(bundle)
+          const status = store.entry("baseline", fingerprint)?.status
+          if (status === "pending" || status === "ready") {
+            const shared = await store.ensure({ kind: "baseline", cacheKey: fingerprint, build: () => bundle })
+            if (!current()) return
+            // Merged hits no longer correspond to individual editor rows.
+            if (!shared.compactedInnerWayResults) {
+              setEditorTimelineState({
+                timeline: shared.timeline,
+                fingerprint,
+                rotation: requested.rotation,
+                revision: requested,
+              })
+              return
+            }
+          }
+        }
+        const result = await store.ensure({ kind: "editorTimeline", cacheKey, build: () => bundle, priority: 450 })
         if (!current()) return
         setEditorTimelineState({ ...result, rotation: requested.rotation, revision: requested })
       } catch (error) {
@@ -1734,14 +1811,49 @@ export function RotationEditorTab({
         })
       }
     }
-    // Start a new selection on the next turn. Only edits to the same rotation need debouncing.
-    timer = window.setTimeout(() => void run(), newSelection ? 0 : 100)
+    // Start the worker before the next render. Only edits to the same rotation need debouncing.
+    if (newSelection) void run()
+    else timer = window.setTimeout(() => void run(), 100)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
       useDpsStore.getState().cancel("editorTimeline", cacheKey)
     }
   }, [calculationContextKey, editingRotationId, rotation, editorTimelineReady])
+
+  useEffect(() => {
+    if (!previewOpen || !editorTimelineReady) return
+    const cacheKey = `playback:${editingRotationId}:${++editorTimelineRequestRef.current}`
+    let cancelled = false
+    const store = useDpsStore.getState()
+    void store
+      .ensure({
+        kind: "editorTimeline",
+        cacheKey,
+        priority: 450,
+        build: () => {
+          const bundle = calculationBundleFor(rotation)
+          return { ...bundle, timeline: { ...bundle.timeline, collectPlayback: true } }
+        },
+      })
+      .then(result => {
+        if (!cancelled) setPreviewTimeline(result.timeline)
+      })
+      .catch(error => {
+        if (cancelled) return
+        setExtensionOpen(false)
+        publishNotice({
+          id: "internal-experiment",
+          error: true,
+          message: error instanceof Error ? error.message : t("ui.notices.calculationError"),
+        })
+      })
+    return () => {
+      cancelled = true
+      store.cancel("editorTimeline", cacheKey)
+      setPreviewTimeline(undefined)
+    }
+  }, [previewOpen, editorTimelineReady, editingRotationId, calculationContextKey, rotation])
 
   const prepareBaselineCalculation = useEffectEvent((rotationRecord: RotationRecord) => {
     const bundle = calculationBundleFor(rotationRecord)
@@ -2068,6 +2180,16 @@ export function RotationEditorTab({
 
   return (
     <Panel className="rotation-editor-panel">
+      {previewOpen && editorTimelineReady && (
+        <EditorExtension
+          timeline={previewTimeline}
+          resources={previewResources()}
+          definitions={calculationDefinitions}
+          anchor={anchorTime}
+          targetType={target.id}
+          onClose={() => setExtensionOpen(false)}
+        />
+      )}
       {importPreview && (
         <TransferSelectionDialog
           title={t("ui.app.importRotations")}
@@ -2094,50 +2216,63 @@ export function RotationEditorTab({
               <IconPlus size="1em" aria-hidden />
               <span>{t("ui.app.newRotation")}</span>
             </Button>
-            {listedRotationEntries.map(entry => {
-              const incompatible = !rotationAvailableForWeapons(entry, settings.weapons)
-              return (
-                <div
-                  className={`rotation-list-item ${entry.id === activeRotationId ? "active" : ""} ${entry.id === editingRotationId ? "editing" : ""} ${incompatible ? "incompatible" : ""}`}
-                  key={entry.id}
-                >
-                  <button
-                    className="rotation-select-button"
-                    type="button"
-                    title={incompatible ? t("ui.app.selectThisRotationAndSwitchToItsMartial") : undefined}
-                    onClick={() => selectRotation(entry)}
+            <ReorderList
+              entries={listedRotationEntries}
+              onMove={(ids, from, to) => updateRotationEntries(current => reorderVisible(current, ids, from, to))}
+            >
+              {listedRotationEntries.map(entry => {
+                const incompatible = !rotationAvailableForWeapons(entry, settings.weapons)
+                return (
+                  <ReorderRow
+                    id={entry.id}
+                    disabled={!!entry.isDefault}
+                    label={rotationEntryDisplayName(entry)}
+                    className={`rotation-list-item ${entry.id === activeRotationId ? "active" : ""} ${entry.id === editingRotationId ? "editing" : ""} ${incompatible ? "incompatible" : ""}`}
+                    key={entry.id}
                   >
-                    <strong>
-                      {entry.id === activeRotationId && (
-                        <span className="active-rotation-icon" title={t("ui.app.activeRotation")}>
-                          <IconPointFilled size="1em" aria-hidden />
-                        </span>
-                      )}
-                      {rotationEntryDisplayName(entry)}
-                    </strong>
-                  </button>
-                  {!entry.isDefault && (
-                    <span className="rotation-list-actions">
-                      <button
-                        className="rotation-remove-button"
-                        type="button"
-                        aria-label={t("ui.app.removeNamedRotation", {
-                          name: entry.rotation.name || t("ui.app.rotation"),
-                        })}
-                        title={t("ui.app.removeRotation")}
-                        disabled={listedRotationEntries.length <= 1}
-                        onClick={event => {
-                          event.stopPropagation()
-                          removeRotation(entry.id)
-                        }}
-                      >
-                        <IconX size="1em" aria-hidden />
-                      </button>
-                    </span>
-                  )}
-                </div>
-              )
-            })}
+                    {handle => (
+                      <>
+                        {handle}
+                        <button
+                          className="rotation-select-button"
+                          type="button"
+                          title={incompatible ? t("ui.app.selectThisRotationAndSwitchToItsMartial") : undefined}
+                          onClick={() => selectRotation(entry)}
+                        >
+                          <strong>
+                            {entry.id === activeRotationId && (
+                              <span className="active-rotation-icon" title={t("ui.app.activeRotation")}>
+                                <IconPointFilled size="1em" aria-hidden />
+                              </span>
+                            )}
+                            {rotationEntryDisplayName(entry)}
+                          </strong>
+                        </button>
+                        {!entry.isDefault && (
+                          <span className="rotation-list-actions">
+                            <button
+                              className="rotation-remove-button"
+                              type="button"
+                              aria-label={t("ui.app.removeNamedRotation", {
+                                name: entry.rotation.name || t("ui.app.rotation"),
+                              })}
+                              title={t("ui.app.removeRotation")}
+                              disabled={listedRotationEntries.length <= 1}
+                              onClick={event => {
+                                event.stopPropagation()
+                                removeRotation(entry.id)
+                              }}
+                            >
+                              <IconX size="1em" aria-hidden />
+                            </button>
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </ReorderRow>
+                )
+              })}
+            </ReorderList>
           </div>
           <div className="rotation-transfer-actions">
             <div>
@@ -2202,6 +2337,22 @@ export function RotationEditorTab({
               </div>
               <div className="detail-active-actions">
                 <span className="rotation-heading-actions">
+                  {view && (
+                    <>
+                      {" "}
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={!resolvedEditorTimeline?.[0]?.timelineEndTime}
+                        onClick={() => setExtensionOpen(true)}
+                      >
+                        {view.label}
+                      </Button>
+                      <Button variant="secondary" size="small" onClick={logout}>
+                        {t("ui.access.signOut")}
+                      </Button>
+                    </>
+                  )}
                   <Button
                     variant="secondary"
                     size="small"
@@ -2365,7 +2516,7 @@ export function RotationEditorTab({
                 <label className="rotation-option-toggle">
                   <input
                     type="checkbox"
-                    disabled={rotationLocked || target.type === "Boss"}
+                    disabled={rotationLocked || target.type !== "Dummy"}
                     checked={target.type === "Dummy" && targetAutoAttackEnabled(rotation)}
                     onChange={event =>
                       updateRotationCalculationSetting(current => ({
@@ -2389,6 +2540,20 @@ export function RotationEditorTab({
                     }
                   />
                   <span>{t("ui.app.targetQiCalculation")}</span>
+                </label>
+                <label className="rotation-option-toggle">
+                  <input
+                    type="checkbox"
+                    disabled={rotationLocked}
+                    checked={rotation.distanceEvaluation === true}
+                    onChange={event =>
+                      updateRotationCalculationSetting(current => ({
+                        ...current,
+                        distanceEvaluation: event.target.checked,
+                      }))
+                    }
+                  />
+                  <span>{t("ui.app.distanceEvaluation")}</span>
                 </label>
                 <RotationOverrideField
                   key={editingRotationId}
@@ -2553,6 +2718,8 @@ export function RotationEditorTab({
                         : (rotation.steps[row.rotationIndex] ?? timelineStep)
                     // Input values follow the current edit while the timeline keeps its last resolved display.
                     const currentStep = row.rotationIndex === undefined ? undefined : rotation.steps[row.rotationIndex]
+                    const walkGoal =
+                      currentStep?.type === "skill" || currentStep?.event === "Delay" ? currentStep.moveTo : undefined
                     const bossBoostStep =
                       currentStep?.type === "event" && currentStep.event === "BossGeneralDamageBoost"
                         ? currentStep
@@ -2950,7 +3117,7 @@ export function RotationEditorTab({
                                   {isManualEvent ? (
                                     <span>{rotationEventDisplayName(step.event)}</span>
                                   ) : (
-                                    <RotationSkillName skill={skill} fallback={stepSkill ?? ""} />
+                                    <RotationSkillName skill={skill} fallback={stepSkill ?? ""} row={row} />
                                   )}
                                 </span>
                               ) : (
@@ -2975,6 +3142,7 @@ export function RotationEditorTab({
                                 >
                                   <RotationSkillName
                                     skill={isManualEvent ? undefined : skill}
+                                    row={row}
                                     fallback={isManualEvent ? rotationEventDisplayName(step.event) : (stepSkill ?? "")}
                                   />
                                 </RotationSkillPicker>
@@ -3084,7 +3252,7 @@ export function RotationEditorTab({
                                         aria-label={t("ui.app.distanceAfterMove")}
                                         type="number"
                                         min="0"
-                                        step="1"
+                                        step="0.01"
                                         value={eventDistanceDrafts[row.id] ?? String(step.distance)}
                                         onChange={event =>
                                           setEventDistanceDrafts(current => ({
@@ -3101,9 +3269,19 @@ export function RotationEditorTab({
                                     </span>
                                   )
                                 ) : (
-                                  <span>
-                                    {formatNumber(row.distance)}
-                                    {t("ui.app.m")}
+                                  <span className="rotation-distance-value">
+                                    <span>
+                                      {formatNumber(row.distance)}
+                                      {t("ui.app.m")}
+                                    </span>
+                                    {row.kind === "rotation" && row.walkSpeed !== undefined && (
+                                      <SkillWalkControl
+                                        goal={walkGoal === undefined ? row.inheritedMoveTo : walkGoal}
+                                        onChange={
+                                          rowReadOnly ? undefined : moveTo => updateStep(row.rotationIndex!, { moveTo })
+                                        }
+                                      />
+                                    )}
                                   </span>
                                 )}
                               </span>

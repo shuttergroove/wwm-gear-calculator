@@ -1,6 +1,18 @@
 import { IconMoon, IconSun, IconX } from "@tabler/icons-react"
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 
+import { AccessDialog } from "@/access/AccessDialog"
+import { logout } from "@/access/session"
 import { buildGearItems } from "@/application/buildGearItems"
 import { cancelGearOptimization } from "@/application/gearOptimization"
 import { sharedGearScope, visibleBuilds } from "@/application/gearScope"
@@ -52,10 +64,14 @@ import { Select } from "./ui/Select"
 import { Tab } from "./ui/Tab"
 const loadBuildTab = () => import("./features/build/BuildTab")
 const loadSimulationTab = () => import("./features/simulation/SimulationTab")
-const loadRotationEditorTab = () => import("./features/rotations/RotationEditorTab")
+type EditorModule = typeof import("./features/rotations/RotationEditorTab")
+let preloadedEditor: EditorModule | undefined
+async function loadRotationEditorTab() {
+  preloadedEditor = await import("./features/rotations/RotationEditorTab")
+  return preloadedEditor
+}
 const BuildTab = lazy(loadBuildTab)
 const SimulationTab = lazy(loadSimulationTab)
-const RotationEditorTab = lazy(() => loadRotationEditorTab().then(module => ({ default: module.RotationEditorTab })))
 
 import { buildSetupOverrideStorageKey, skillStorageKey } from "./application/persistence/keys"
 import { withPathSelection } from "./application/persistence/pathSelection"
@@ -99,6 +115,31 @@ import { type EnemyProfile, type WeaponId } from "./types"
 
 const tabSuspenseFallback = <div className="viewport-tab-content" />
 
+// Mount as soon as the import resolves. A first lazy render can suspend even after idle preload.
+function RotationEditorTab(props: ComponentProps<EditorModule["RotationEditorTab"]>) {
+  const [editor, setEditor] = useState(() => preloadedEditor)
+  useEffect(() => {
+    if (editor) return
+    let active = true
+    void loadRotationEditorTab().then(
+      module => {
+        if (active) setEditor(module)
+      },
+      error => {
+        // Surface failed chunk imports to FeatureLoadBoundary during render.
+        if (active)
+          setEditor(() => {
+            throw error
+          })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [editor])
+  return editor ? <editor.RotationEditorTab {...props} /> : tabSuspenseFallback
+}
+
 const darkSchemeQuery = "(prefers-color-scheme: dark)"
 
 function subscribeToDarkScheme(callback: () => void) {
@@ -140,9 +181,13 @@ export default function App() {
   }, [])
 
   function reloadCharacter(pathId: PathId) {
+    logout()
     useDpsStore.getState().supersede()
     useDpsStore.getState().reset()
     useOverrideStore.getState().initialise()
+    // Setup selections are stored per character; storage has already been activated for the new
+    // character by the time this runs, so reload them before the workspace remounts.
+    useLoadoutStore.getState().reloadSetupSelections()
     initialiseWorkspaceStores(pathId, loadPreviewSelection())
     setWorkspaceRevision(current => current + 1)
   }
@@ -696,6 +741,7 @@ function Workspace({
       data-display-sizing={displaySizing}
       data-path-element={pathCategory(pathId)}
     >
+      <AccessDialog locale={locale} onReady={() => setActiveTab("rotations", { replace: true })} />
       <div className="page-content">
         <header className="page-header">
           <div className="page-brand">

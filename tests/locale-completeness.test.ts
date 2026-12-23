@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { expect, it } from "vitest"
 
 const pvpAttunementNamePrefix = "data.official.pvpAttunements."
+const siteName = "Where Builds Meet"
 
 function expectedLocaleKeys(locale: string, english: Record<string, string>, translated: Record<string, string>) {
   return Object.keys(english)
@@ -19,7 +20,9 @@ it("every published locale has all required messages", async () => {
     })),
   )
   const english = catalogs.find(catalog => catalog.locale === "en")!
+  const brandedKeys = Object.keys(english.messages).filter(key => english.messages[key].includes(siteName))
   for (const { locale, messages } of catalogs) {
+    for (const key of brandedKeys) expect(messages[key], `${locale}: ${key}`).toContain(siteName)
     expect({ locale, keys: Object.keys(messages).sort() }).toEqual({
       locale,
       keys: expectedLocaleKeys(locale, english.messages, messages),
@@ -75,7 +78,12 @@ it.each(["zh-Hant", "ko"])("%s covers required messages without English display 
     expect(message.trim()).not.toBe("")
     // Preserve the creator's supplied rotation titles in every locale.
     if (creatorTitles.includes(key)) continue
-    const text = message.replace(/\{[A-Za-z][A-Za-z0-9]*\}/g, "").replace(/(?<=\d)pt\b/g, "")
+    // The Global Lite Korean affix name explicitly uses the uppercase acronym.
+    const label = locale === "ko" && key === "stat.vsBossDmg" ? message.replace(/^BOSS /, "") : message
+    const text = label
+      .replaceAll(siteName, "")
+      .replace(/\{[A-Za-z][A-Za-z0-9]*\}/g, "")
+      .replace(/(?<=\d)pt\b/g, "")
     const words = text.match(/[A-Za-z]{2,}/g) ?? []
     if (words.some(word => !technicalTerms.has(word))) untranslated.push(`${key}: ${message}`)
   }

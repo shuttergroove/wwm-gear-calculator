@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { buildPresetRotationBundle } from "@/application/graduation"
 import { emptyAttunementStats } from "@/calculations/attunementStats"
 import { compactInnerWayResults } from "@/calculations/compactInnerWayResults"
 import { createEditorCalculator } from "@/calculations/editorCalculator"
 import { calculateDerivedStats } from "@/calculations/effectiveStats"
+import { ExpectedInsightfulStrikeTracker } from "@/calculations/insightfulStrike"
 import {
   calculateRotationBaseline,
   calculateRotationComparisons,
@@ -20,6 +22,8 @@ import {
   summarizeSimulation,
 } from "@/calculations/simulationCalculator"
 import { emptyStats } from "@/data/statDefinitions"
+
+import { loadDpsSnapshotFixtures } from "./helpers/dps-snapshot-fixtures"
 
 function fixture(): RotationSimulationBundle {
   const stats = { ...emptyStats, minPhys: 100, maxPhys: 100, precision: 1 }
@@ -85,8 +89,10 @@ function fixture(): RotationSimulationBundle {
   }
 }
 
-function checkAgainstRebuild(bundle: RotationSimulationBundle, rebuilds: number) {
-  const baseline = calculateRotationBaseline(bundle)
+function checkAgainstRebuild(bundle: RotationSimulationBundle, rebuilds: number, published = false) {
+  const baseline = published
+    ? structuredClone(calculateRotationBaseline(bundle, true))
+    : calculateRotationBaseline(bundle)
   const saved = JSON.stringify(baseline)
   const build = vi.spyOn(timeline, "buildRotationTimeline")
   const reused = calculateRotationComparisons(bundle, baseline)
@@ -107,7 +113,98 @@ function checkAgainstRebuild(bundle: RotationSimulationBundle, rebuilds: number)
   return baseline
 }
 
+it("recalculates a listener payout from the changed hit and rebuilds if the hit stops triggering it", () => {
+  const bundle = fixture()
+  bundle.timeline.effectDefinitions.Collector = { duration: 2, maxStack: 1 }
+  bundle.timeline.innerWayRules.push({
+    source: "ReplayProbe",
+    tier: 6,
+    requirement: [],
+    effect: {},
+    listen: {
+      event: "damage",
+      requirement: [],
+      action: { type: "trigger", value: "Payout", parameter: { damage: "event.damage" } },
+    },
+  })
+  const baseline = checkAgainstRebuild(bundle, 1, true)
+  expect(baseline.baseline.find(hit => hit.replay)?.replay?.sourceDamage).toBeGreaterThan(0)
+})
+
+it("replays positive hits from a published baseline and rebuilds when a hit becomes zero", () => {
+  const bundle = fixture()
+  bundle.timeline.effectDefinitions.Collector = { duration: 2, maxStack: 1 }
+  // The catalog contains leech, but this rotation never activates it.
+  bundle.timeline.effectDefinitions.Leech = { maxStack: 1, effect: [{ effect: { leech: 0.2 } }] }
+  expect(checkAgainstRebuild(bundle, 1, true).preAnchorHits).toEqual([])
+})
+
+it("ignores prepull leech but rebuilds when a stat change alters recovery in combat", () => {
+  const bundle = fixture()
+  bundle.timeline.effectDefinitions.Collector = { duration: 2, maxStack: 1 }
+  bundle.timeline.rotation.steps.splice(
+    2,
+    0,
+    { type: "event", event: "Delay", duration: 1 },
+    { type: "skill", skill: "Hit" },
+  )
+  bundle.startAnchor = { rowId: "rotation-3" }
+  bundle.timeline.setupEffects = [{ effect: { leech: 0.1 } }]
+  const baseline = checkAgainstRebuild(bundle, 2, true)
+  expect(baseline.preAnchorHits).toEqual([])
+  expect(baseline.actionBreakdowns["rotation-3:0"].selfRecovery).toBeGreaterThan(0)
+})
+
 afterEach(() => vi.restoreAllMocks())
+
+it.each([
+  "bellstrikeUmbra/dummy-1-min-37-bb-dh",
+  "bellstrikeSplendor/dummy-1-min-81-waves",
+  "bellstrikeBolt/bolt-dummy-1-min",
+])(
+  "checks linked buff probabilities before replaying stat changes for %s",
+  async id => {
+    const { pathId, fixture: settings, rotation } = (await loadDpsSnapshotFixtures("19")).find(item => item.id === id)!
+    const bundle = buildPresetRotationBundle(
+      { ...settings, pathId, rotation: { ...rotation, ping: settings.ping }, skillOverrides: {}, previewId: null },
+      settings.build,
+    )!
+    const stats = bundle.baseStats!
+    bundle.statPriority = [
+      { label: "Attack", stats: { ...stats, minPhys: stats.minPhys + 1 } },
+      { label: "Affinity", stats: { ...stats, affinity: stats.affinity - 0.1 } },
+    ]
+    const baseline = checkAgainstRebuild(bundle, 1, true)
+    expect(Object.values(baseline.actionBreakdowns).some(hit => hit.machineChecks?.length)).toBe(true)
+  },
+  30000,
+)
+
+it("reuses Focus history only while both conditional Affinity transitions match", async () => {
+  const {
+    pathId,
+    fixture: settings,
+    rotation,
+  } = (await loadDpsSnapshotFixtures("19")).find(item => item.id === "bellstrikeBolt/bolt-dummy-1-min")!
+  const bundle = buildPresetRotationBundle(
+    { ...settings, pathId, rotation: { ...rotation, ping: settings.ping }, skillOverrides: {}, previewId: null },
+    settings.build,
+  )!
+  const stats = bundle.baseStats!
+  bundle.statPriority = [{ label: "Attack", stats: { ...stats, minPhys: stats.minPhys + 1 } }]
+  const baseline = structuredClone(calculateRotationBaseline(bundle, true))
+  const mixed = Object.values(baseline.actionBreakdowns).find(hit => hit.concentrationRates)
+  expect(mixed?.concentrationRates).toBeDefined()
+  const advance = vi.spyOn(ExpectedInsightfulStrikeTracker.prototype, "resolveAffinity")
+  const expected = calculateRotationComparisons(bundle, baseline)
+  expect(advance).not.toHaveBeenCalled()
+  // A stale conditional transition must invalidate replay even if the
+  // published weighted outcome and damage still match the original hit.
+  const rates = mixed!.concentrationRates!
+  rates.active = rates.active === 0 ? 1 : 0
+  expect(calculateRotationComparisons(bundle, baseline)).toEqual(expected)
+  expect(advance).toHaveBeenCalled()
+}, 30000)
 
 it("batches custom rotations by live feedback and preserves every sampled result and percentile", () => {
   const bundle = fixture()
@@ -392,6 +489,19 @@ describe("comparison timeline reuse", () => {
     bundle.startAnchor = { rowId: "rotation-5" }
     const baseline = checkAgainstRebuild(bundle, 0)
     expect(baseline.baseline.find(entry => entry.replay)?.replay?.sourceActionIds).toEqual(["rotation-5:0"])
+    expect(baseline.actionBreakdowns["rotation-5:0"].expectedBuffStacks?.Hawkwing).toBe(0)
+    const draw = vi.fn<() => number>(() => 0.2)
+    const sampled = calculateSimulatedRotationRun(bundle, draw)
+    const rolls = draw.mock.calls.length
+    expect(rolls).toBeGreaterThan(0)
+    draw.mockClear()
+    // Replace just the prepull hits with waits of the same duration.
+    for (const index of [1, 3]) bundle.timeline.rotation.steps[index] = { type: "event", event: "Delay", duration: 0 }
+    const control = calculateSimulatedRotationRun(bundle, draw)
+    expect(draw).toHaveBeenCalledTimes(rolls)
+    expect(sampled.resolvedSequence.map(hit => hit.breakdown)).toEqual(
+      control.resolvedSequence.map(hit => hit.breakdown),
+    )
     expect(
       [...baseline.timeline.find(row => row.id === "rotation-5")!.buffs.values()].some(
         buff => buff.name === "Hawkwing",

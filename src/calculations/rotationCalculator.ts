@@ -8,9 +8,14 @@ import { attunementDamageMultiplier, attunementPenetrationMultiplier } from "./a
 import { finishCalculationPhase, startCalculationPhase } from "./calculationBenchmark"
 import {
   automaticQiProfile,
+  bossDefinitionFor,
+  resolveTargetType,
   DEFAULT_TARGET_HP_RATIO,
   normalizeEnemyCount,
   resolveTargetMaxHP,
+  targetRatioAfterDamage,
+  clampCombatHP,
+  hpAfterCost,
   resolveTargetCategory,
 } from "./combatDefaults"
 import {
@@ -66,6 +71,7 @@ import {
   type AttackStatField,
 } from "./rotationDamageResponse"
 import {
+  damagePerSecond,
   emptyRotationBreakdown,
   type RotationBreakdown,
   type RotationMetrics,
@@ -128,6 +134,7 @@ export type RotationDamageEntry = {
   timelineTime?: number
   timelineOrder?: number
   combatOrder?: number
+  hpCostRatio?: number
   sourceRowId?: string
   activeBuffStacks?: Record<string, number>
   activeDebuffStacks?: Record<string, number>
@@ -144,6 +151,10 @@ export type RotationDamageEntry = {
 }
 
 export type RotationActionBreakdown = DamageBreakdown & {
+  /** Both transitions feed Focus when Concentration is only partly active. */
+  concentrationRates?: { inactive: number; active: number }
+  /** Conditional probabilities actually queried by the linked buff machine. */
+  machineChecks?: { effects: EditableObject[]; distributionIndex: number; affinity?: number }[]
   /** HP recovered from the resolved hit, before the timeline clamps to maximum HP. */
   selfRecovery?: number
   healing?: HealingBreakdown
@@ -237,6 +248,7 @@ export type RotationSimulationResult = {
 }
 
 export type RotationSimulationBaseline = RotationSimulationResult & {
+  preAnchorHits?: { id: string; breakdown: RotationActionBreakdown }[]
   qiTimings?: readonly QiTiming[]
   baseline: RotationDamageEntry[]
   expectedOutcomeBuffSchedule: ExpectedOutcomeBuffSchedule
@@ -491,7 +503,7 @@ function createRotationDamageResolver(
     random
       ? Number(simulatedInsightfulStrike!.concentrationActive(effect, outcomeBuffTick(time)))
       : expectedInsightfulStrike!.expectedConcentration(effect, outcomeBuffTick(time))
-  const resolve = (entry: RotationDamageEntry): ResolvedRotationDamage => {
+  const resolve = (entry: RotationDamageEntry, savedFocus?: number): ResolvedRotationDamage => {
     const tick = outcomeBuffTick(entry.timelineTime)
     const expectedBuffStacks: Record<string, number> = {}
     if (entry.outcomeStackBuffs?.length) {
@@ -551,7 +563,8 @@ function createRotationDamageResolver(
     if (entry.insightfulStrike) {
       concentrationProbability = random
         ? Number(simulatedInsightfulStrike!.concentrationActive(entry.insightfulStrike, tick))
-        : (schedule?.[entry.id ?? ""]?.Concentration ??
+        : (savedFocus ??
+          schedule?.[entry.id ?? ""]?.Concentration ??
           expectedInsightfulStrike!.expectedConcentration(entry.insightfulStrike, tick))
       expectedBuffStacks.Concentration = concentrationProbability
       concentrationEffects = {
@@ -802,15 +815,19 @@ function createRotationDamageResolver(
       if (entry.insightfulStrike && entry.action.type === "damage" && !entry.context.isDot) {
         if (random && breakdown.outcome === entry.insightfulStrike.outcome)
           simulatedInsightfulStrike!.resolveAffinity(entry.insightfulStrike, tick)
-        else if (!random && !schedule)
-          expectedInsightfulStrike!.resolveAffinity(
-            entry.insightfulStrike,
-            tick,
-            ((inactiveBreakdown ?? breakdown).outcomeRates?.[entry.insightfulStrike.outcome] ?? 0) *
-              Number(entry.action.hitProbability ?? 1),
-            ((activeBreakdown ?? breakdown).outcomeRates?.[entry.insightfulStrike.outcome] ?? 0) *
-              Number(entry.action.hitProbability ?? 1),
-          )
+        else if (!random) {
+          const outcome = entry.insightfulStrike.outcome
+          const inactive = (inactiveBreakdown ?? breakdown).outcomeRates?.[outcome] ?? 0
+          const active = (activeBreakdown ?? breakdown).outcomeRates?.[outcome] ?? 0
+          if (inactiveBreakdown && activeBreakdown) breakdown.concentrationRates = { inactive, active }
+          if (!schedule && savedFocus === undefined)
+            expectedInsightfulStrike!.resolveAffinity(
+              entry.insightfulStrike,
+              tick,
+              inactive * Number(entry.action.hitProbability ?? 1),
+              active * Number(entry.action.hitProbability ?? 1),
+            )
+        }
       }
     }
     const selfRecovery = breakdown.selfRecovery ?? 0
@@ -1178,8 +1195,8 @@ export function calculateRotationMetrics(
   const baselineDamage = baselineDamageOverride ?? baselineTotals?.total ?? 0
   const unscaledDamage = unscaledDamageOverride ?? baselineDamage
   const baselineHealing = baselineHealingOverride ?? baselineTotals?.healing ?? 0
-  const baselineDps = duration > 0 ? baselineDamage / duration : 0
-  const unscaledDps = duration > 0 ? unscaledDamage / duration : 0
+  const baselineDps = damagePerSecond(baselineDamage, duration)
+  const unscaledDps = damagePerSecond(unscaledDamage, duration)
   const baselineHps = duration > 0 ? baselineHealing / duration : 0
   const setupComparisons = Object.fromEntries(
     Object.entries(bundle.setupComparisons).map(([group, variants]) => [
@@ -1213,6 +1230,7 @@ function calculateBreakdown(
   totalDamage: number,
   totalHealing: number,
   skillDefinitions: TimelineBuildInput["skills"],
+  playbackOwners?: Map<string, string>,
 ): RotationBreakdown {
   const percentage = (damage: number) => (totalDamage > 0 ? (damage / totalDamage) * 100 : 0)
   const healingPercentage = (healing: number) => (totalHealing > 0 ? (healing / totalHealing) * 100 : 0)
@@ -1412,6 +1430,7 @@ function calculateBreakdown(
       if (action.type === "damage" || action.type === "replay") {
         const breakdown = actionBreakdowns[`${row.id}:${actionIndex}`]
         if (!breakdown) return
+        playbackOwners?.set(`${row.id}:${actionIndex}`, id)
         const castId = owningCastId(row)
         const cast = castId ? casts.get(castId) : undefined
         if (row.sourceDamageWeights) {
@@ -2224,6 +2243,7 @@ function createTimelineEntryBuilder(
       attributeWeapons,
       buffs: trackedEffectMetadata(buffs).names,
       enemy: state.enemy,
+      playerTarget: input.rotation.targetType === "Player",
       derivedStats: skillStaticEffects.derivedStats,
       effects: effectsForState(buffs, debuffs, resources),
       unconditionalDamageEffects: aggregate,
@@ -2267,6 +2287,9 @@ function createTimelineEntryBuilder(
         timelineOrder: actionOrder,
         ...(row.actionStates[actionIndex]?.combatOrder !== undefined
           ? { combatOrder: row.actionStates[actionIndex].combatOrder }
+          : {}),
+        ...(row.actionStates[actionIndex]?.hpCostRatio
+          ? { hpCostRatio: row.actionStates[actionIndex].hpCostRatio }
           : {}),
         sourceRowId: row.sourceRowId ?? row.id,
         ...(collectAttribution
@@ -2413,6 +2436,19 @@ function timelineTiming(
   }
 }
 
+/** Evaluate one linked buff state in place of its probability distribution. */
+function conditionalOutcomeRates(hit: ResolvedRotationDamage, effects: EditableObject[], distributionIndex: number) {
+  const { entry } = hit
+  const conditional = {
+    ...entry,
+    context: {
+      ...entry.context,
+      expectedEffects: entry.context.expectedEffects?.filter((_, index) => index !== distributionIndex),
+    },
+  }
+  return calculateRotationDamageEntry(conditional, hit.outcomeEffects, 0, undefined, effects).outcomeRates
+}
+
 /** Resolve combat values in the event traversal that creates their dependent procs and replays. */
 function resolveCombatTimeline(
   input: TimelineBuildInput,
@@ -2532,16 +2568,12 @@ function resolveCombatTimeline(
           outcomeRates: result.breakdown.outcomeRates,
           outcome: result.breakdown.outcome,
           outcomeRatesForState: (effects: EditableObject[], distributionIndex: number) => {
-            const conditional = {
-              ...result.entry,
-              context: {
-                ...result.entry.context,
-                expectedEffects: result.entry.context.expectedEffects?.filter(
-                  (_, index) => index !== distributionIndex,
-                ),
-              },
+            const rates = conditionalOutcomeRates(result, effects, distributionIndex)
+            if (collectAttribution && input.collectInterruptTimes) {
+              const checks = (result.breakdown.machineChecks ??= [])
+              checks.push({ effects, distributionIndex, affinity: rates?.affinity })
             }
-            return calculateRotationDamageEntry(conditional, result.outcomeEffects, 0, undefined, effects).outcomeRates
+            return rates
           },
           ...(result.breakdown.healing
             ? {
@@ -2850,8 +2882,16 @@ export function calculateRotationBaseline(
   fixedQi?: readonly QiTiming[],
   checkpoints?: TimelineCheckpoints,
 ): RotationSimulationBaseline {
-  const { timeline, baseline, resolvedSequence, anchorTime, qiTimings, duration, mysticVitalityDamageScale } =
-    baselineCombat(bundle, collectInterruptTimes, fixedQi, true, checkpoints)
+  const {
+    timeline,
+    baseline,
+    resolvedSequence,
+    combatSequence,
+    anchorTime,
+    qiTimings,
+    duration,
+    mysticVitalityDamageScale,
+  } = baselineCombat(bundle, collectInterruptTimes, fixedQi, true, checkpoints)
   const metricsStartedAt = import.meta.env.DEV ? startCalculationPhase() : 0
   let rawBaselineDamage = 0
   let baselineHealing = 0
@@ -2916,6 +2956,8 @@ export function calculateRotationBaseline(
     rawBaselineDamage,
   )
   const castDefinitions = skillCastDefinitions(bundle.timeline.skills)
+  const playback = timeline[0]?.playback
+  const playbackOwners = playback ? new Map<string, string>() : undefined
   metrics.breakdown = calculateBreakdown(
     timeline,
     actionBreakdowns,
@@ -2925,8 +2967,43 @@ export function calculateRotationBaseline(
     rawBaselineDamage,
     baselineHealing,
     castDefinitions,
+    playbackOwners,
   )
   metrics.breakdown.groupedSkills = groupSkillBreakdown(metrics.breakdown.skills, castDefinitions)
+  if (playback && playbackOwners) {
+    // Keep the same component attribution and category grouping as the Breakdown tab.
+    // Each series only needs a new point on hits, including delayed damage and replays.
+    const target = bossDefinitionFor(resolveTargetType(bundle.timeline.rotation))
+    const totals: { time: number; damage: number }[] = []
+    const bySkill = new Map<string, typeof totals>()
+    const skills = metrics.breakdown.groupedSkills.map(group => {
+      const points: typeof totals = []
+      for (const member of group.children ?? [group]) bySkill.set(member.id, points)
+      return { id: group.id, name: group.name, totals: points }
+    })
+    let raw = 0
+    let mystic = 0
+    for (const { entry, breakdown } of resolvedSequence) {
+      if (!entry.id || !breakdown.total || entry.timelineTime === undefined) continue
+      const time = entry.timelineTime
+      raw += breakdown.total
+      if (entry.context.skillTags.includes("Mystic")) mystic += breakdown.total
+      totals.push({ time, damage: raw - mystic * (1 - mysticVitalityDamageScale) })
+      const points = bySkill.get(playbackOwners.get(entry.id) ?? "")
+      if (points) points.push({ time, damage: (points.at(-1)?.damage ?? 0) + breakdown.total })
+    }
+    playback.stats = {
+      target: {
+        name: target.name,
+        level: bundle.enemy.level,
+        maxHP: resolveTargetMaxHP(bundle.timeline.rotation),
+        maxQi: target.qi?.max,
+      },
+      start: anchorTime,
+      totals,
+      skills,
+    }
+  }
   metrics.breakdown.groupedHealingSkills = groupSkillBreakdown(metrics.breakdown.healingSkills, castDefinitions)
   metrics.expectedHawkwingStacks = averageExpectedBuffStack(resolvedSequence, "Hawkwing")
   if (import.meta.env.DEV) finishCalculationPhase("metricsAndBreakdown", metricsStartedAt)
@@ -2939,6 +3016,9 @@ export function calculateRotationBaseline(
     actionBreakdowns,
     baseline,
     expectedOutcomeBuffSchedule: expectedOutcomeBuffSchedule(resolvedSequence),
+    preAnchorHits: collectInterruptTimes
+      ? preAnchorHitsForReplay(bundle.timeline, combatSequence, resolvedSequence)
+      : undefined,
     mysticVitalityDamageScale,
   }
   baselineSequences.set(result, resolvedSequence)
@@ -3006,15 +3086,19 @@ function containsLeech(value: unknown): boolean {
 
 /** A profile can track HP without any combat rule reading it. Follow effect references
  * transitively so a conditional or nested application cannot hide an HP dependency. */
-function readsTargetHP(input: TimelineBuildInput) {
+function readsHP(input: TimelineBuildInput, fields: readonly string[]) {
   const { effectDefinitions, ...sources } = input
   const references = referencedInputs(sources)
   for (const name of references) {
-    if (name === "targetHPPercentage" || name === "missingTargetHPPercentage") return true
+    if (fields.includes(name)) return true
     if (Object.hasOwn(effectDefinitions, name))
       for (const nested of referencedInputs(effectDefinitions[name])) references.add(nested)
   }
   return false
+}
+
+function readsTargetHP(input: TimelineBuildInput) {
+  return readsHP(input, ["targetHPPercentage", "missingTargetHPPercentage"])
 }
 
 function requiresLiveRotationResolution(
@@ -3029,7 +3113,8 @@ function requiresLiveRotationResolution(
     liveCollectors ||
     (Boolean(resolveTargetMaxHP(input.rotation)) && (!replayProfileStats || readsTargetHP(input))) ||
     // Damage changes leech recovery, which can change later HP requirements and events.
-    containsLeech([input.setupEffects, input.innerWayRules, input.effectDefinitions, input.skills]) ||
+    containsLeech([input.setupEffects, input.innerWayRules, input.effectDefinitions]) ||
+    timeline.some(row => containsLeech(row.skill) || containsLeech(row.modifierEffects)) ||
     // Outcome-triggered resource gains can change later spending and combat events.
     input.innerWayRules.some(rule => rule.listen?.event === "damage" || rule.trigger?.event === "damageOutcome") ||
     input.setupEffects.some(effect => effect.resourceRegenerationBonus) ||
@@ -3048,10 +3133,221 @@ function requiresLiveRotationResolution(
   )
 }
 
+// Only values that feed back into later events must stay identical. Damage totals
+// can change when neither target HP nor a listener consumes the amount.
+function sameCombatFeedback(hit: RotationActionBreakdown, saved: RotationActionBreakdown) {
+  return (
+    hit.total > 0 === saved.total > 0 &&
+    hit.concentrationRates?.inactive === saved.concentrationRates?.inactive &&
+    hit.concentrationRates?.active === saved.concentrationRates?.active &&
+    hit.outcomeRates?.abrasion === saved.outcomeRates?.abrasion &&
+    hit.outcomeRates?.normal === saved.outcomeRates?.normal &&
+    hit.outcomeRates?.critical === saved.outcomeRates?.critical &&
+    hit.outcomeRates?.affinity === saved.outcomeRates?.affinity &&
+    hit.recipientHealing?.length === saved.recipientHealing?.length &&
+    (!hit.recipientHealing ||
+      hit.recipientHealing.every((recipient, i) => recipient.total === saved.recipientHealing?.[i].total))
+  )
+}
+
+// Scored hits already have actionBreakdowns. Keep only the missing prefix.
+// Undefined disables replay. An empty prefix means every hit was scored.
+function preAnchorHitsForReplay(
+  input: TimelineBuildInput,
+  sequence: ResolvedRotationDamageSequence,
+  scored: ResolvedRotationDamageSequence,
+) {
+  const offset = sequence.length - scored.length
+  const listener = input.innerWayRules.some(rule => rule.listen?.event === "damage")
+  if (
+    input.rotation.targetHP !== undefined ||
+    automaticQiProfile(input.rotation) ||
+    sequence.some(
+      ({ entry }) =>
+        !entry.id ||
+        entry.accumulatorSnapshot ||
+        (entry.replay && (!listener || entry.replay.sourceActionIds?.length !== 1)),
+    ) ||
+    scored.some((hit, i) => hit !== sequence[offset + i])
+  )
+    return undefined
+  return sequence
+    .slice(0, offset)
+    .map(({ entry, breakdown, expectedBuffStacks }) => ({
+      id: entry.id!,
+      breakdown: entry.insightfulStrike ? { ...breakdown, expectedBuffStacks } : breakdown,
+    }))
+}
+
+// Keep source bookkeeping out of ordinary stat replay. Only listener-generated
+// replays with one earlier damage source can take this path.
+function linkedDamageResolver() {
+  const resolver = createRotationDamageResolver()
+  const damage = new Map<string, number>()
+  return {
+    resolve(entry: RotationDamageEntry, savedFocus?: number) {
+      if (entry.replay) {
+        const ids = entry.replay.sourceActionIds
+        if (ids?.length !== 1) return undefined
+        const sourceDamage = damage.get(ids[0])
+        if (sourceDamage === undefined) return undefined
+        return resolver.resolve({ ...entry, replay: { ...entry.replay, sourceDamage } }, savedFocus)
+      }
+      const hit = resolver.resolve(entry, savedFocus)
+      if (entry.id && entry.action.type === "damage") damage.set(entry.id, hit.breakdown.total)
+      return hit
+    },
+  }
+}
+
+function replayStatVariant(
+  baseline: RotationSimulationBaseline,
+  prefix: NonNullable<RotationSimulationBaseline["preAnchorHits"]>,
+  bundle: RotationSimulationBundle,
+  state: ReturnType<typeof rotationStatState>,
+  variant: RotationSimulationVariant,
+  health: NonNullable<ReturnType<typeof replayTarget>>,
+  hasRecordingSources: boolean,
+) {
+  const input = bundle.timeline
+  if (
+    variantStatState(state, input.setupEffects, input.innerWayRules, variant).stats.maxEndurance !==
+    state.stats.maxEndurance
+  )
+    return undefined
+  const plan = timelineDamageEntries(baseline.timeline, input, state, bundle.startAnchor, variant, true)
+  if (plan.entries.length !== prefix.length + baseline.baseline.length) return undefined
+  const resolver = hasRecordingSources ? linkedDamageResolver() : createRotationDamageResolver()
+  const scored: ResolvedRotationDamageSequence = []
+  let targetRatio = 1
+  const { maximum: targetMaximum, selfMaximum } = health
+  let hp = selfMaximum
+  // Pre-anchor hits can change later events. Check them in combat order before
+  // filtering to the baseline's scoring window. A mismatch discards the replay.
+  for (const [index, entry] of plan.entries.entries()) {
+    const beforeAnchor = index < prefix.length
+    const expectedId = beforeAnchor ? prefix[index].id : baseline.baseline[index - prefix.length].id
+    if (!entry.id || entry.id !== expectedId) return undefined
+    const saved = beforeAnchor ? prefix[index].breakdown : baseline.actionBreakdowns[entry.id]
+    if (targetMaximum) {
+      const effect = entry.insightfulStrike
+      if (!effect) return undefined
+      const bonus = (self: number, ratio: number) =>
+        insightfulStrikeDirectAffinityBonus(effect, { selfHPPercentage: self * 100, targetHPPercentage: ratio * 100 })
+      const savedSelf = entry.context.currentHPRatio ?? 1
+      if (
+        bonus(selfMaximum ? hp / selfMaximum : savedSelf, targetRatio) !==
+        bonus(savedSelf, entry.context.targetHPRatio ?? DEFAULT_TARGET_HP_RATIO)
+      )
+        return undefined
+    }
+    const savedFocus = entry.insightfulStrike ? saved?.expectedBuffStacks?.Concentration : undefined
+    if (entry.insightfulStrike && savedFocus === undefined) return undefined
+    const hit = resolver.resolve(
+      selfMaximum ? { ...entry, context: { ...entry.context, currentHPRatio: hp / selfMaximum } } : entry,
+      savedFocus,
+    )
+    if (!hit || !saved || !sameCombatFeedback(hit.breakdown, saved)) return undefined
+    if (!selfMaximum && hit.breakdown.selfRecovery !== saved.selfRecovery) return undefined
+    // Equal weighted rates can still hide a different branch transition.
+    for (const check of saved.machineChecks ?? []) {
+      if (conditionalOutcomeRates(hit, check.effects, check.distributionIndex)?.affinity !== check.affinity)
+        return undefined
+    }
+    if (entry.action.type === "damage") {
+      if (targetMaximum && hit.breakdown.total)
+        targetRatio = targetRatioAfterDamage(targetRatio, hit.breakdown.total, targetMaximum)
+      // The live traversal applies leech before the outcome machine charges HP.
+      if (selfMaximum) {
+        if (hit.selfRecovery) hp = clampCombatHP(hp + hit.selfRecovery, selfMaximum)
+        if (entry.hpCostRatio) hp = hpAfterCost(hp, entry.hpCostRatio)
+      }
+    }
+    if (!beforeAnchor) scored.push(hit)
+  }
+  return { entries: scored.map(hit => hit.entry), resolvedSequence: scored, seasonalVitality: undefined }
+}
+
+// Only the resolver's direct Affinity requirements are checked during replay.
+// Keep all other reads, including nested references, on the live path.
+function replayTarget(input: TimelineBuildInput, timeline: TimelineRow[]) {
+  const maximum = resolveTargetMaxHP(input.rotation)
+  if (!maximum || !readsTargetHP(input)) return { maximum: undefined, selfMaximum: 0 }
+  const effect = insightfulStrikeEffectFor(input.innerWayRules, input.effectDefinitions)
+  if (!effect || timeline.some(row => row.actions.some(action => action.type === "setTargetHP"))) return null
+  const requirements = new Set(effect.directAffinityRules.map(rule => rule.requirement))
+  const innerWayRules = input.innerWayRules.map(rule => {
+    if (rule.target !== effect.concentrationName || !Array.isArray(rule.modify?.effect)) return rule
+    const effects = rule.modify.effect.map(item => {
+      if (
+        !item ||
+        !requirements.has(item.requirement) ||
+        !item.stat ||
+        Object.keys(item.stat).some(key => key !== "directAffinity") ||
+        Object.keys(item).some(key => key !== "requirement" && key !== "stat")
+      )
+        return item
+      return { stat: item.stat }
+    })
+    return { ...rule, modify: { ...rule.modify, effect: effects } }
+  })
+  const remaining = { ...input, innerWayRules }
+  if (readsTargetHP(remaining)) return null
+  // The damage resolver evaluates Concentration's leech and damage rules at
+  // the new HP. Any other rule reading self HP may change the event sequence.
+  const dynamic = new Set(
+    [...(effect.damageBonusRules ?? []), ...(effect.leechRules ?? [])].map(rule => rule.requirement),
+  )
+  const otherRules = innerWayRules.map(rule => {
+    if (rule.target !== effect.concentrationName || !Array.isArray(rule.modify?.effect)) return rule
+    const effects = rule.modify.effect.map(item => {
+      if (
+        !item ||
+        !dynamic.has(item.requirement) ||
+        !item.effect ||
+        Object.keys(item.effect).some(key => key !== "dmgBonus" && key !== "leech") ||
+        Object.keys(item).some(key => key !== "requirement" && key !== "effect")
+      )
+        return item
+      return { effect: item.effect }
+    })
+    return Object.assign({}, rule, { modify: Object.assign({}, rule.modify, { effect: effects }) })
+  })
+  const canTrack =
+    !timeline.some(row =>
+      row.actions.some(action => action.type === "takeDamage" || action.type === "setHP" || action.type === "heal"),
+    ) && !readsHP({ ...input, innerWayRules: otherRules }, ["selfHPPercentage", "currentHPPercentage"])
+  return { maximum, selfMaximum: canTrack ? Math.max(0, input.maxHP ?? 0) : 0 }
+}
+
+export function prepareComparisonTimeline(baseline: RotationSimulationBaseline, input: TimelineBuildInput) {
+  const liveCollectors = requiresLiveCollectors(baseline.timeline, input)
+  const live = new Map<boolean, boolean>()
+  let target: ReturnType<typeof replayTarget> | undefined
+  return {
+    replayTarget() {
+      if (target === undefined) target = replayTarget(input, baseline.timeline)
+      return target
+    },
+    baselineActionIds: new Set(baseline.baseline.map(entry => entry.id)),
+    hasRecordingSources: baseline.timeline.some(row =>
+      row.actions.some(action => Array.isArray(action.replaySourceActionIds)),
+    ),
+    needsLiveResolution(profileStats: boolean) {
+      const held = live.get(profileStats)
+      if (held !== undefined) return held
+      const required = requiresLiveRotationResolution(input, liveCollectors, baseline.timeline, profileStats)
+      live.set(profileStats, required)
+      return required
+    },
+  }
+}
+
 function createRotationVariantCalculator(
   bundle: RotationSimulationBundle,
   baselineResult: RotationSimulationBaseline,
   onProgress?: (completed: number, total: number) => void,
+  preparedTimeline = prepareComparisonTimeline(baselineResult, bundle.timeline),
 ) {
   const state = rotationStatState(bundle)
   const preparedDamage = createPreparedDamageCalculator()
@@ -3060,11 +3356,7 @@ function createRotationVariantCalculator(
     bundle.attunementPriority.length +
     bundle.innerWayPriority.length +
     Object.values(bundle.setupComparisons).reduce((total, variants) => total + variants.length, 0)
-  const baselineActionIds = new Set(baselineResult.baseline.map(entry => entry.id))
-  const liveCollectors = requiresLiveCollectors(baselineResult.timeline, bundle.timeline)
-  const hasRecordingSources = baselineResult.timeline.some(row =>
-    row.actions.some(action => Array.isArray(action.replaySourceActionIds)),
-  )
+  const { baselineActionIds, hasRecordingSources, needsLiveResolution } = preparedTimeline
   let completedVariants = 0
   onProgress?.(0, totalVariants)
   const calculationFromDifference = (difference: number) => {
@@ -3093,14 +3385,14 @@ function createRotationVariantCalculator(
       variantStatState(state, timelineInput.setupEffects, timelineInput.innerWayRules, variant).stats.maxEndurance ===
         state.stats.maxEndurance,
     )
-    const requiresLiveResolution =
-      Boolean(
-        variant.timeline ||
-        variant.setupEffects ||
-        variant.innerWayRules ||
-        variant.innerWayConditions ||
-        baselineResult.compactedInnerWayResults,
-      ) || requiresLiveRotationResolution(timelineInput, liveCollectors, baselineResult.timeline, replayProfileStats)
+    const changesTimeline = Boolean(
+      variant.timeline ||
+      variant.setupEffects ||
+      variant.innerWayRules ||
+      variant.innerWayConditions ||
+      baselineResult.compactedInnerWayResults,
+    )
+    const requiresLiveResolution = changesTimeline || needsLiveResolution(replayProfileStats)
     if (!requiresLiveResolution && variant.attunement && !variant.stats) {
       const changed = (Object.keys(bundle.attunement) as Array<keyof AttunementStats>).filter(
         key => variant.attunement![key] !== bundle.attunement[key],
@@ -3198,25 +3490,47 @@ function createRotationVariantCalculator(
       !requiresLiveResolution && !hasRecordingSources && canReuseExpectedOutcomeBuffSchedule(variant)
         ? baselineResult.expectedOutcomeBuffSchedule
         : undefined
-    const combatRuntime = requiresLiveResolution
-      ? resolveCombatTimeline(
-          {
-            ...timelineInput,
-            fixedQi: baselineResult.qiTimings,
-            setupEffects: variant.setupEffects ?? timelineInput.setupEffects,
-            innerWayRules: variant.innerWayRules ?? timelineInput.innerWayRules,
-            innerWayConditions: variant.innerWayConditions ?? timelineInput.innerWayConditions,
-          },
-          state,
-          bundle.startAnchor,
-          variant,
-          undefined,
-          undefined,
-          false,
-        )
-      : undefined
+    const replayTargetState =
+      requiresLiveResolution &&
+      !changesTimeline &&
+      baselineResult.preAnchorHits &&
+      bundle.statPriority.length &&
+      variant.stats &&
+      !variant.attunement &&
+      preparedTimeline.replayTarget()
+    const replay =
+      replayTargetState && baselineResult.preAnchorHits
+        ? replayStatVariant(
+            baselineResult,
+            baselineResult.preAnchorHits,
+            bundle,
+            state,
+            variant,
+            replayTargetState,
+            hasRecordingSources,
+          )
+        : undefined
+    const combatRuntime =
+      requiresLiveResolution && !replay
+        ? resolveCombatTimeline(
+            {
+              ...timelineInput,
+              fixedQi: baselineResult.qiTimings,
+              setupEffects: variant.setupEffects ?? timelineInput.setupEffects,
+              innerWayRules: variant.innerWayRules ?? timelineInput.innerWayRules,
+              innerWayConditions: variant.innerWayConditions ?? timelineInput.innerWayConditions,
+            },
+            state,
+            bundle.startAnchor,
+            variant,
+            undefined,
+            undefined,
+            false,
+          )
+        : undefined
     const variantTimeline = combatRuntime?.timeline ?? baselineResult.timeline
     const resolution =
+      replay ??
       combatRuntime ??
       timelineDamageEntries(
         variantTimeline,
@@ -3227,9 +3541,8 @@ function createRotationVariantCalculator(
         hasRecordingSources || replayProfileStats,
       )
     // Reusing combat events must preserve actions skipped by requirements or cooldowns.
-    const entries = combatRuntime
-      ? resolution.entries
-      : resolution.entries.filter(entry => baselineActionIds.has(entry.id))
+    const entries =
+      combatRuntime || replay ? resolution.entries : resolution.entries.filter(entry => baselineActionIds.has(entry.id))
     const reusableDamageFormula =
       !replayProfileStats &&
       variant.stats &&
@@ -3257,7 +3570,9 @@ function createRotationVariantCalculator(
       duration = timelineTiming(variantTimeline, bundle.startAnchor, entries).duration
       if (import.meta.env.DEV) finishCalculationPhase("timingResolution", timingStartedAt)
     }
-    const mysticVitalityDamageScale = vitalityDamageScale(variantTimeline, timelineInput, resolution.seasonalVitality)
+    const mysticVitalityDamageScale = replay
+      ? baselineResult.mysticVitalityDamageScale
+      : vitalityDamageScale(variantTimeline, timelineInput, resolution.seasonalVitality)
     const totals = sumResolvedSequence(resolvedSequence)
     const calculation = {
       entries,
@@ -3298,8 +3613,9 @@ export function calculateRotationComparisons(
   bundle: RotationSimulationBundle,
   baselineResult: RotationSimulationBaseline,
   onProgress?: (completed: number, total: number) => void,
+  preparedTimeline?: ReturnType<typeof prepareComparisonTimeline>,
 ): RotationMetrics {
-  const calculationForVariant = createRotationVariantCalculator(bundle, baselineResult, onProgress)
+  const calculationForVariant = createRotationVariantCalculator(bundle, baselineResult, onProgress, preparedTimeline)
   const entryBundle: RotationCalculationBundle = {
     duration: baselineResult.duration,
     baseline: baselineResult.baseline,

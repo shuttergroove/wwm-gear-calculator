@@ -18,7 +18,7 @@ export function normalizeEnemyCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1
 }
 
-export const TARGET_CATEGORIES = ["Dummy", "Boss"] as const
+export const TARGET_CATEGORIES = ["Dummy", "Boss", "Player"] as const
 export type TargetCategory = (typeof TARGET_CATEGORIES)[number]
 
 export const TARGET_TYPES = [
@@ -26,11 +26,14 @@ export const TARGET_TYPES = [
   "DummyAttack",
   "SwordTrialDummy",
   "HerosRealmDummy",
+  "Player",
   "Boss",
   "RosyFaced",
   "YeluAbuli",
   "Wayfarer",
   "Peng",
+  "GuoXin",
+  "MoongazingMaiden",
 ] as const
 export type TargetType = (typeof TARGET_TYPES)[number]
 export const DEFAULT_TARGET_TYPE: TargetType = "Dummy"
@@ -45,6 +48,7 @@ export type BossDefinition = {
   id: TargetType
   name: string
   type: TargetCategory
+  hitboxRadius?: number
   attackPattern: TargetAttackPattern[]
   maxHP?: number
   qi?: {
@@ -98,6 +102,18 @@ export function targetAttackPatterns(rotation: RotationTarget): TargetAttackPatt
 
 export function resolveTargetMaxHP(rotation: RotationTarget) {
   return rotation.targetHP ?? bossDefinitionFor(resolveTargetType(rotation)).maxHP
+}
+
+export function targetRatioAfterDamage(ratio: number, damage: number, maximum: number) {
+  return Math.max(0, ratio - damage / maximum)
+}
+
+export function clampCombatHP(value: number, maximum: number) {
+  return Math.min(maximum, Math.max(0, value))
+}
+
+export function hpAfterCost(current: number, cost: number) {
+  return current * Math.max(0, 1 - cost)
 }
 
 export function automaticQiProfile(rotation: RotationTarget) {

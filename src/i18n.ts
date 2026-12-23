@@ -36,6 +36,10 @@ function localeAsset(name: string) {
   return `${import.meta.env.BASE_URL}locales/${name}`
 }
 
+export function loadLocaleMessages(locale: string) {
+  return loadJson(`${locale}.json`, localeMessagesSchema)
+}
+
 async function loadJson<T>(name: string, schema: v.GenericSchema<T>): Promise<T> {
   const response = await fetch(localeAsset(name), { cache: "no-cache" })
   if (!response.ok) throw new Error(`Unable to load locale asset ${name}.`)
@@ -90,10 +94,8 @@ export function resolveLocale(savedLocale = getPersistentItem(localeStorageKey))
 
 async function loadLocale(locale: string) {
   const [selected, fallback] = await Promise.all([
-    loadJson(`${locale}.json`, localeMessagesSchema),
-    locale === manifest.default
-      ? Promise.resolve(undefined)
-      : loadJson(`${manifest.default}.json`, localeMessagesSchema),
+    loadLocaleMessages(locale),
+    locale === manifest.default ? Promise.resolve(undefined) : loadLocaleMessages(manifest.default),
   ])
   activeLocale = locale
   activeMessages = selected

@@ -1,6 +1,27 @@
 # Localization catalog coverage
 
-Latest terminology source: `2026-11-26_02-33-02-122_+0000-xgBtPW`. Catalog messages: 2,283.
+The catalog contains 2,336 messages. Guo Xin and Moongazing Maiden use Global
+snapshot `78177b4d`, base references `10972797341551249197` and
+`10809444708563565319`, respectively. All eleven published translations
+received independent AI review. The Maiden uses the encounter actor's recount
+name, including the Vietnamese spelling Viện.
+
+All 36 gear affix labels use the Global
+Lite export `2026-12-11-a88da978` in English and all eleven published translations.
+Each `stat.*` label uses the matching `equip_affix_config.affix_des` reference
+from the highest supported tier, preferring the higher matching ID and the
+locale diff over base. Use property 371 for boss damage and 372 for player
+damage. The client uses different wording across weapon families.
+
+Backward Dodge combines the existing Dodge term with a simulator direction.
+All eleven published non-English translations received independent AI review.
+
+The rotation editor's Move to and Stand Still options have AI translations
+and independent AI review in all eleven published non-English locales.
+
+The UID confirmation, instructions, and neutral verification failure message
+have AI translations and independent AI review in all eleven published
+non-English locales.
 
 Mixed Dummy 1 Min restores the historical finite rotation label from the
 catalog preceding `3718c682` in all eleven published non-English locales.
@@ -34,9 +55,10 @@ existing summon terminology and received independent AI review.
 The Original appearance option adds one independently AI-reviewed label in each
 of the eleven published non-English locales.
 
-The Global PvP import catalog uses 36 description records for 172 stable
-attunement keys and 286 mapped affix IDs. Membership comes from the updated
-November 26 export's Global Lite client table provenance. Description lookup
+The Global PvP import catalog uses 72 description records for 208 stable
+attunement keys and 322 mapped affix IDs. The November 26 export supplies
+the path effects. Global Lite manifest a88da978 (December 11) confirms
+36 universal effects in type 2 pools 2208–2212 with path ID zero. Description lookup
 uses decoded text on the same localization reference. The site's English
 description serves as fallback when a locale lacks matching text.
 

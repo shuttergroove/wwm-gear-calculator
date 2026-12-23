@@ -35,7 +35,7 @@ function appliedEffect(row: TimelineRow, names: string[]): TrackedEffect {
 }
 
 describe.each(["17", "18", "19"])("Wind no-dodge preset at breakthrough %s", breakthrough => {
-  it("uses the requested opening cancels and keeps Flute outside Flamelash", () => {
+  it("triggers Perfect Dodge only through Soul while the dummy is idle", () => {
     const result = simulate(breakthrough)
     const casts = result.timeline.filter(row => row.kind === "rotation" && row.step.type === "skill")
     expect(result.duration).toBeCloseTo(60)
@@ -48,61 +48,127 @@ describe.each(["17", "18", "19"])("Wind no-dodge preset at breakthrough %s", bre
     ).toBe(true)
     expect(result.metrics.dps).toBeGreaterThan(0)
     expect(casts.every(row => !row.skipped)).toBe(true)
-    expect(result.timeline.some(row => row.skill?.tags?.some(tag => tag === "Dodge" || tag === "PerfectDodge"))).toBe(
-      false,
+    const { timeline } = result
+    expect(
+      casts.every(row => !row.invalidCombo && !row.skill?.tags?.includes("Dodge") && row.step.skill !== "PerfectDodge"),
+    ).toBe(true)
+    expect(timeline.some(row => row.step.event === "TakeDamage")).toBe(false)
+    const breaths = casts.filter(row => row.step.skill === "DragonsBreath1")
+    expect(breaths).toHaveLength(4)
+    const drinks = casts.filter(row => row.step.skill === "DrunkenPoetDrinkCancel")
+    expect(drinks).toHaveLength(2)
+    for (const drink of drinks) {
+      expect(drink.buffs.has("Intoxicated")).toBe(false)
+      expect(casts[casts.indexOf(drink) + 1].step.skill).toBe("Deflect")
+    }
+    const opener = breaths[0]
+    expect(opener.startTime + Number(opener.actions.find(action => action.type === "damage")!.time)).toBeCloseTo(
+      result.anchorTime,
+      9,
     )
-    expect(result.timeline.some(row => row.step.event === "TakeDamage")).toBe(false)
-    const firstA4 = casts.findIndex(row => row.step.skill === "InfernalLight4Cancel")
-    expect(casts[firstA4 + 1].step.skill).toBe("GhostlyStepsUmbra")
-    expect(casts[firstA4 + 1].startTime).toBeCloseTo(casts[firstA4].startTime + casts[firstA4].effectiveCastTime)
-    const firstFA5 = casts.findIndex(row => row.step.skill === "InfernalFlamelashLight5Cancel")
-    expect(casts[firstFA5 + 1].step.skill).toBe("WorldToSword")
-    expect(casts[firstFA5 + 1].startTime).toBeCloseTo(casts[firstFA5].startTime + casts[firstFA5].effectiveCastTime)
-    for (const row of casts.filter(row => row.step.skill === "FluteOfTheTidesCancel"))
+    for (const breath of breaths) {
+      expect(breath.buffs.has("Intoxicated")).toBe(true)
+      expect(casts[casts.indexOf(breath) + 1].step.skill).toBe("Defense")
+    }
+    const souls = casts.filter(row => row.step.skill === "GreedBaneSoul")
+    expect(souls).toHaveLength(5)
+    const successes = timeline.filter(row => row.step.skill === "PerfectDodgeSuccess")
+    expect(successes).toHaveLength(souls.length)
+    for (const soul of souls)
+      expect(successes.some(row => Math.abs(row.startTime - soul.startTime - 0.002) < 1e-8)).toBe(true)
+    const activations = timeline.filter(row => row.step.skill === "BreakingPointT6Dodge")
+    expect(activations.map(row => row.startTime)).toEqual([0, 1, 3, 4].map(index => successes[index].startTime))
+    for (const sword of casts.filter(row => row.step.skill === "WorldToSword")) {
+      const previous = casts[casts.indexOf(sword) - 1]
+      const hit = previous.actions.findLast(action => action.type === "damage")
+      assert(hit)
+      expect(previous.effectiveCastTime).toBeCloseTo(Number(hit.time), 9)
+      expect(sword.startTime).toBeCloseTo(previous.startTime + previous.effectiveCastTime, 9)
+    }
+    const flutes = casts.filter(row => row.step.skill === "FluteOfTheTidesCancel")
+    expect(flutes).toHaveLength(3)
+    const lastGreed = casts.findLast(row => row.step.skill === "CalamitysGreed")!
+    expect(lastGreed.distance).toBeLessThan(3)
+    for (const [index, flute] of flutes.slice(1).entries()) {
+      expect(flute.startTime - flutes[index].startTime).toBeGreaterThanOrEqual(flutes[index].skill!.cooldown!)
+    }
+    expect(result.timeline.some(row => row.step.skill === "UseMedicine")).toBe(false)
+    for (const row of casts.filter(row => row.step.skill === "Flamelash")) {
+      expect(row.resources.Hellfire).toBe(80)
       expect(row.buffs.has("Flamelash")).toBe(false)
-    for (const row of casts.filter(row => row.step.skill === "Flamelash")) expect(row.resources.Hellfire).toBe(80)
+    }
     for (const row of casts.filter(row => row.step.skill?.startsWith("InfernalFlamelashLight")))
       expect(row.buffs.has("Flamelash")).toBe(true)
   })
 
-  it("uses the outgoing Rampage for a full FA3 before the third refresh", () => {
-    const { timeline } = simulate(breakthrough)
-    const casts = timeline.filter(row => row.kind === "rotation" && row.step.type === "skill")
-    const rampages = casts.filter(row => row.step.skill === "RodentRampage")
-    const outgoing = appliedEffect(rampages[1], ["RodentRampage", "EnhancedRodentRampage"])
-    const refreshIndex = casts.indexOf(rampages[2])
-    const fa3 = casts[refreshIndex - 3]
-    expect(fa3.step.skill).toBe("InfernalFlamelashLight3")
-    const hits = fa3.actions.filter(action => action.type === "damage")
-    expect(hits).toHaveLength(8)
-    expect(fa3.startTime + Number(hits[0].time)).toBeLessThan(outgoing.expiresAt!)
-    expect(fa3.startTime + fa3.effectiveCastTime).toBeGreaterThan(outgoing.expiresAt!)
-    expect(casts[refreshIndex - 2].startTime).toBeGreaterThanOrEqual(fa3.startTime + fa3.effectiveCastTime)
+  it("lands the last FA5 and both volleys before Battle End", () => {
+    const result = simulate(breakthrough)
+    const casts = result.timeline.filter(row => row.kind === "rotation" && row.step.type === "skill")
+    const fa5 = casts.findLast(row => row.step.skill === "InfernalFlamelashLight5Cancel")!
+    const volley = casts.at(-1)!
+    expect(fa5.step.skill).toBe("InfernalFlamelashLight5Cancel")
+    expect(volley.step.skill).toBe("BurstingNine2Shots7Hits")
+    expect(volley.distance).toBeCloseTo(1, 6)
+    const landed = (row: TimelineRow) =>
+      row.actions.flatMap((action, index) =>
+        action.type === "damage" && result.actionBreakdowns[row.id + ":" + index]?.total > 0
+          ? [row.startTime + Number(action.time)]
+          : [],
+      )
+    const blades = landed(fa5)
+    expect(blades).toHaveLength(5)
+    expect(volley.startTime).toBeGreaterThan(blades.at(-1)!)
+    const bonus = result.timeline.filter(row => row.sourceRowId === fa5.id && row.step.skill === "Rodent")
+    expect(bonus.flatMap(landed)).toHaveLength(2)
+    const arrows = landed(volley)
+    expect(arrows).toHaveLength(14)
+    expect(new Set(arrows).size).toBe(2)
+    expect(arrows.filter(time => time === arrows[0])).toHaveLength(7)
+    expect(arrows[13]).toBeLessThan(result.anchorTime + 60)
   })
 
-  it("lets every light attack trigger Rodent and refreshes expired RD effects", () => {
-    const { timeline } = simulate(breakthrough)
+  it("launches a Rodent on each light and renews Rampage across light chains", () => {
+    const { timeline, metrics } = simulate(breakthrough)
+    const rodent = metrics.breakdown.skills.find(skill => skill.id === "Rodent")
+    assert(rodent)
+    const recorded = timeline
+      .filter(row => row.step.skill === "RodentHuntDamage")
+      .flatMap(row => row.actions)
+      .reduce((sum, action) => sum + Number(action.replaySourceDamage ?? 0), 0)
+    expect(recorded).toBeCloseTo(rodent.damage, 6)
     const casts = timeline.filter(row => row.kind === "rotation" && row.step.type === "skill")
     const lights = casts.filter(row => row.skill?.tags?.includes("Light"))
     expect(lights.length).toBeGreaterThan(50)
     for (const row of lights) {
-      const firstHit = row.actions.findIndex(action => action.type === "damage")
-      const state = row.actionStates[firstHit]
-      assert(state, `Missing hit state for ${row.id}`)
-      assert(
-        state.buffs.has("RodentRampage") || state.buffs.has("EnhancedRodentRampage"),
-        `Missing Rampage on ${row.id}`,
+      assert(row.buffs.has("RodentRampage") || row.buffs.has("EnhancedRodentRampage"), "Missing Rampage on " + row.id)
+      const launches = timeline.filter(
+        trigger => trigger.step.skill === "Rodent" && Math.abs(trigger.startTime - row.startTime) < 1e-9,
       )
-      // Rodents whose damage is past Battle End may be omitted from the visible timeline.
-      if (row.startTime + Number(row.actions[firstHit].time) + 0.5 < timeline[0].battleStartTime! + 60) {
+      // Automatic launches and the preceding FA5 bonuses can share this timestamp.
+      assert(
+        launches.some(
+          launch =>
+            launch.sourceRowId === row.id || launch.sourceRowId === row.buffs.get("EnhancedRodentRampage")?.sourceRowId,
+        ),
+        row.id,
+      )
+      if (row.step.skill?.endsWith("Rodent")) {
+        assert.equal(launches.filter(launch => launch.sourceRowId === row.id).length, 1)
+        const next = casts[casts.indexOf(row) + 1]
         assert(
-          timeline.some(
-            trigger =>
-              trigger.step.skill === "Rodent" &&
-              Math.abs(trigger.startTime - row.startTime - Number(row.actions[firstHit].time)) < 1e-9,
-          ),
-          `Missing coordinated Rodent for ${row.id}`,
+          [
+            "Flamelash",
+            "DragonsBreath1",
+            "CalamitysGreed",
+            "BurstingNine2Shots7Hits",
+            "Deflect",
+            "FluteOfTheTidesCancel",
+            "WorldToSword",
+          ].includes(next.step.skill ?? ""),
         )
+        const wait = rotation.ping / 1000
+        assert(Math.abs(next.startTime - row.startTime - wait) < 1e-9)
+        assert(!row.actions.some(a => a.type === "damage"))
       }
     }
     const refreshes = casts.filter(row => row.step.skill === "RodentRampage")
@@ -111,10 +177,13 @@ describe.each(["17", "18", "19"])("Wind no-dodge preset at breakthrough %s", bre
       const row = refreshes[i]
       const previous = appliedEffect(refreshes[i - 1], ["RodentRampage", "EnhancedRodentRampage"])
       const index = casts.indexOf(row)
-      const q = casts[index - 2]
-      expect(q.step.skill).toBe("BladeboundThreadCancel")
-      expect(casts[index - 1].step.skill).toBe("Deflect")
-      expect(q.startTime + 1e-9).toBeGreaterThanOrEqual(previous.expiresAt!)
+      const launch = casts.slice(index + 1).find(cast => cast.skill?.tags?.includes("Light"))
+      assert(launch)
+      const current = appliedEffect(row, ["EnhancedRodentRampage"])
+      expect(current.expiresAt!).toBeGreaterThan(previous.expiresAt!)
+      expect(launch.startTime).toBeGreaterThanOrEqual(current.appliedAt!)
+      expect(launch.buffs.get("EnhancedRodentRampage")?.sourceRowId).toBe(row.id)
+      expect(casts[index - 1].startTime).toBeLessThan(previous.expiresAt!)
     }
   })
 })

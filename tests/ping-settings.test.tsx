@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs"
+
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { assert, afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import App from "@/App"
-import { resolveTargetMaxHP, targetAttackPatterns } from "@/calculations/combatDefaults"
+import { resolveTargetMaxHP, targetAttackPatterns, targetProfiles } from "@/calculations/combatDefaults"
 import { initializeI18n } from "@/i18n"
 
-import english from "../public/locales/en.json"
 import { dpsBundles, resetDpsMock } from "./helpers/dpsStoreMock"
 import { openRotationEditorTab } from "./helpers/rotationEditorTab"
+
+const english = JSON.parse(readFileSync("public/locales/en.json", "utf8"))
 
 vi.mock("@/stores/dpsStore", async () => {
   const { mockDpsStore } = await import("./helpers/dpsStoreMock")
@@ -182,7 +185,7 @@ it("selects a target category and profile, and persists the dummy's attack and Q
       await vi.advanceTimersByTimeAsync(300)
     })
   }
-  expect([...category().options].map(option => option.textContent)).toEqual(["Dummy", "Boss"])
+  expect([...category().options].map(option => option.textContent)).toEqual(["Dummy", "Boss", "Player"])
   const labelsIn = (selector: string) =>
     [...container.querySelectorAll(`${selector} > label`)].map(label => label.querySelector("span")?.textContent)
   expect(labelsIn(".rotation-target-settings")).toEqual([
@@ -197,22 +200,26 @@ it("selects a target category and profile, and persists the dummy's attack and Q
     "Infinite Vitality",
     "Auto Attack",
     "Qi calculation",
+    "Distance Evaluation",
     "Target HP",
   ])
+  expect(checkbox("Distance Evaluation").checked).toBe(true)
+  expect(checkbox("Distance Evaluation").disabled).toBe(true)
   expect(category().disabled).toBe(true)
 
   await click("Duplicate")
   await select(category(), "Boss")
-  expect([...type().options].map(option => option.textContent)).toEqual([
-    "Rosy-Faced",
-    "Yelu Abuli",
-    "Wayfarer",
-    "Peng",
-  ])
+  const bosses = targetProfiles.filter(profile => profile.type === "Boss")
+  expect([...type().options].map(option => option.textContent)).toEqual(bosses.map(profile => profile.name))
   expect(checkbox("Auto Attack").disabled).toBe(true)
-  await select(type(), "Peng")
-  expect(hp().placeholder).toBe("91,791,687.36")
-  expect(checkbox("Qi calculation").disabled).toBe(true)
+  const checkManualQiBoss = async (id: string, displayedHP: string) => {
+    await select(type(), id)
+    expect(hp().placeholder).toBe(displayedHP)
+    expect(checkbox("Qi calculation").disabled).toBe(true)
+  }
+  await checkManualQiBoss("Peng", "91,791,687.36")
+  await checkManualQiBoss("GuoXin", "46,491,145.14")
+  await checkManualQiBoss("MoongazingMaiden", "51,311,451.40")
 
   await select(category(), "Dummy")
   expect([...type().options].map(option => option.textContent)).toEqual(["Sword Trial", "Hero's Realm"])
@@ -237,10 +244,12 @@ it("selects a target category and profile, and persists the dummy's attack and Q
   await act(async () => {
     checkbox("Auto Attack").click()
     checkbox("Qi calculation").click()
+    checkbox("Distance Evaluation").click()
     await vi.advanceTimersByTimeAsync(300)
   })
   const latest = dpsBundles("editorTimeline").at(-1)!.timeline.rotation
   expect(latest).toMatchObject({ targetType: "HerosRealmDummy", targetAutoAttack: true, automaticQiDamage: true })
+  expect(latest.distanceEvaluation).toBeFalsy()
   expect(resolveTargetMaxHP(latest)).toBe(45291951)
   expect(targetAttackPatterns(latest)).not.toHaveLength(0)
   await click("Save")
@@ -260,4 +269,10 @@ it("selects a target category and profile, and persists the dummy's attack and Q
   const boss = dpsBundles("editorTimeline").at(-1)!.timeline.rotation
   expect(boss).toMatchObject({ targetType: "RosyFaced", targetAutoAttack: true })
   expect(targetAttackPatterns(boss)).toHaveLength(0)
+  await select(category(), "Player")
+  const player = dpsBundles("editorTimeline").at(-1)!.timeline.rotation
+  expect(player.targetType).toBe("Player")
+  expect(resolveTargetMaxHP(player)).toBeUndefined()
+  expect(targetAttackPatterns(player)).toHaveLength(0)
+  expect(checkbox("Auto Attack").disabled).toBe(true)
 })

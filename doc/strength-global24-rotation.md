@@ -1,5 +1,9 @@
 # Strength Global 2.4 rotation review
 
+This review records the earlier manual movement and damage calibration.
+For current movement and contact rules see [Skill data](skill-data.md).
+Both current Mixed presets open at 18 m and aim for 7.99 m during the Burning Heart III hold. The sequences and measurements below are historical.
+
 ## Mixed Dummy 1 Min
 
 Both Mixed presets use 6 m, 4 m and 2 m during each Burning Heart. Return

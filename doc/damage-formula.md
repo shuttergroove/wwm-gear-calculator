@@ -47,8 +47,10 @@ enemy HP or change enemy level or Judgement Resistance.
 Breakthrough 17 selects martial-art talent rank 13 and breakthrough 18 selects
 rank 14 through `martialArtTalentRank`.
 Breakthrough 19 selects Solo Level 19 and martial-art rank 15, with 19.2%
-level Precision and 178 of each base attribute. It retains breakthrough 18's
-enemy profile (including level 96) and equipment tier 100. Its Enhancement
+level Precision and 178 of each base attribute. The default target displays
+level 100. The Sword Trial training dummy uses selection 14 (entity value
+240000057), which retains breakthrough 18's defense and resistances.
+The displayed level does not select the defense row. Equipment tier remains 100. Its Enhancement
 totals are 46,223 HP, 276–552 Physical Attack, and 138 Physical Defense.
 Character talent totals use the grey variant's cumulative Solo Level 19 rewards.
 Rank 15 raises the base-attribute conversion cap to 325, adds 114–228 attribute
@@ -823,14 +825,14 @@ Shared Multiplier =
 `baseDMGBonus` applies to physical damage and all four attributes. It is a separate multiplier from Category 1.
 
 Eonpour uses this multiplier for its PvE Inebriate bonuses (10%, 20% at T3,
-40% in Deepdaze at T6). The native event-34 handler adjusts the ratio of
+40% in Deepdaze at T6 in Current, 35% in the CN preview). The native event-34 handler adjusts the ratio of
 `SKILL.jm_numerial_ratio` via `FORMULA_DATA_ADJ_TARGET[4]`. Thus T6 multiplies
-eligible Deepdaze direct hits by 1.4 regardless of their Category 1 bonuses;
+eligible Deepdaze direct hits by 1.4 in Current and 1.35 in the CN preview regardless of their Category 1 bonuses;
 it is not 0.4 added to that category. Recorded replay inherits this in its
 source damage and does not receive the multiplier a second time.
 
 Authored `damageScale` also multiplies the complete physical and attribute hit.
-UF projectiles use 1.15 and Forsaken Fame uses 1.45 for their NPC target
+The action field `npcDamageScale` defaults to 1 and is ignored for Player. UF projectiles use 1.15 and Forsaken Fame uses 1.45 for their NPC target
 corrections, replacing the former additive `hpDMGBonus` entries. Every currently
 supported encounter target qualifies. These factors remain separate from
 Jadebreak's additive 30% projectile and 10% boss-target branches. FF qualifies
@@ -847,7 +849,7 @@ T6's separate 10% damage bonus remains in Category 1.
 
 Category 1 currently contains:
 
-- `vsBossDmg` (the current encounter is treated as a boss)
+- `vsPlayerDmg` for Player, or `vsBossDmg` for all boss and dummy profiles
 - `allMartialArts` for skills tagged `MartialArts`
 - Art of Mo Blade for `MoBlade`, or Art of Heng Blade for `HengBlade`
 - All Mystic Skill DMG Boost for skills tagged `Mystic`
@@ -908,8 +910,18 @@ Hardened Foe before applying and extending a fresh Shield.
 Flute supplies damage bonus from the damage action's distance snapshot: 1%, 2%, 3%,
 4%, 5%, 8%, 11%, 14%, 17%, and 20% in the bands starting at 0m through 9m
 respectively. Each lower bound is inclusive; the next bound is exclusive.
-The 20% band ends at 20m, where the bonus becomes 0%. A Move event changes
-distance for subsequent timeline actions; the initial distance remains 1m.
+The 20% band ends at 20m, where the bonus becomes 0%. Distance starts at 1m
+and follows skill travel, speed-limited walking and manual Move events.
+An action with a hitbox contributes a hit and its on-hit effects only if its
+range overlaps the target. The dummy's 0.5 m radius affects physical contact.
+An action with `targetCenterOnly` ignores that radius. Once combat starts,
+the simulation extends each edge of an inclusive instantaneous physical
+hitbox by 0.17 m. Strict checks, center-only checks and sweeps receive no
+margin. Exact tangency fails for sampled physical sweeps and strict circles.
+Damage bonuses always use center-to-center distance. A swept attack
+can switch to a contact animation before damage resolves. A cancel before
+contact suppresses both the hit and its dependent effects. A teleport
+changes the sampled position instantly without sweeping the intervening area.
 
 Dragon Head - Tide receives an always-active conditional `dmgBonus` rule from
 its `global: true` definition in `data/buff/mystic.json`. At each hit it
@@ -1028,8 +1040,7 @@ Wings support presets adds 2% to those same channel pools. Each channel receives
 one contribution, while the healing bonus remains separate.
 
 Blade of Grass also joins Category 1 for the existing Light/Heavy plus
-VariedCombo predicates, including its separate T6 bonus. The calculator models
-PvE targets without an additional non-player condition; exact source hit-tag
+VariedCombo predicates, including its separate T6 bonus. The calculator excludes Player from these bonuses; exact source hit-tag
 1112 membership beyond these predicates remains unverified.
 
 End of Gale's T3 bonus adds 20% to Category 1 for that skill; it does not
@@ -1219,7 +1230,9 @@ covers Flute of the Tide's ripples, Scarlet Spin's later stages, and Rodent hits
 launched by the Infernal light attack routes. Force Miss suppresses the covered
 damage actions. Cast timing, resource costs and other authored actions still resolve.
 
-`SteadfastGuaranteedCrit` is a separate conditional rate override and applies to `BurningHeart` and `AnxiSoldier` in Current. In the CN 2026-12-11 preview, Frost-Clad Night T3 grants the same rule to those two tags, `GraveFrost` (Heng LC), and `SnowbreakSpring` (Heng VC) without requiring Mountain Splitter or Exhausted. Mountain Splitter retains its 10% Critical DMG bonus for Burning Heart and Anxi Soldier.
+`SteadfastGuaranteedCrit` is a separate conditional rate override. In Current, Mountain Splitter grants it and 10% Critical DMG to Burning Heart and both blades' Anxi Soldiers (Global buff 10255251). With Mountain Splitter inactive, Steadfast Devotion T6 grants the same benefits only to the player's Burning Heart against an exhausted target (buff 10255252, tag 1108). The two sources cannot stack.
+
+In the CN 2026-12-11 preview, Frost-Clad Night T3 grants the same rate override to those two tags, `GraveFrost` (Heng LC), and `SnowbreakSpring` (Heng VC) without requiring Mountain Splitter or Exhausted. Mountain Splitter retains its 10% Critical DMG bonus for Burning Heart and Anxi Soldier.
 
 - If the normal Final Critical is at least 75%, Critical Rate becomes 100% and every other outcome rate becomes zero.
 - Otherwise, 15% Direct Critical is added and the rates are recalculated; this fallback does not guarantee a critical hit.
@@ -1231,7 +1244,7 @@ In sampled ordinary damage, the client settles the combined hit with
 its component breakdown. Expected damage uses unrounded outcome values at the
 representative attacks above.
 
-The CN 2026-12-11 preview treats Spring Might’s shared 6% as an ordinary damage bonus and as a replay bonus at replay settlement. Only the applier receives its separate Physical and Bellstrike channel multipliers.
+CN grey passives 4040171–3 apply Spring Might through damage channels. All channels gain 3% shared, plus 5% for the caster’s Hush and Calm series and another 6% with Fuliang T3. The shared effect has no separate replay multiplier.
 
 ## Expected action damage
 

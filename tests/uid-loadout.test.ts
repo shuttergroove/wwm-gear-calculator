@@ -11,6 +11,26 @@ const combatPlan = { mainMartialArt: 20701, secondaryMartialArt: "20501", innerW
 
 afterEach(() => vi.unstubAllGlobals())
 
+it("preserves leading zeros in the lookup path", async () => {
+  const request = vi.fn<typeof fetch>(async () =>
+    Response.json({ uid: "0023136966", region: "EU", gear: [], combatPlan }),
+  )
+  vi.stubGlobal("fetch", request)
+  const { preview } = await lookupUidLoadout("0023136966", weapons, signal)
+  expect(preview.exportValue.builds[0].name).toBe("UID 0023136966 Import")
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ pathname: "/v1/loadouts/0023136966" }),
+    expect.anything(),
+  )
+})
+
+it.each(["", "0000000000", "000000000000000000001", "00a1"])("rejects invalid UID %j before lookup", async value => {
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal("fetch", request)
+  await expect(lookupUidLoadout(value, weapons, signal)).rejects.toMatchObject({ kind: "invalidUid" })
+  expect(request).not.toHaveBeenCalled()
+})
+
 it.each(["EU", "HMT", "NA_WEST", "GLOBAL"])(
   "imports gear, the combat plan, and set suffixes for a %s UID",
   async region => {
@@ -43,7 +63,7 @@ it.each(["EU", "HMT", "NA_WEST", "GLOBAL"])(
     ]
     const fetchMock = vi.fn<() => Promise<Response>>(async () => Response.json({ uid, region, gear, combatPlan }))
     vi.stubGlobal("fetch", fetchMock)
-    const imported = await lookupUidLoadout(uid, weapons, signal)
+    const { preview: imported } = await lookupUidLoadout(uid, weapons, signal)
 
     expect(fetchMock).toHaveBeenCalledWith(
       expect.objectContaining({ pathname: `/v1/loadouts/${uid}` }),
@@ -95,7 +115,7 @@ it("keeps an empty gear snapshot from applying simulator default Inner Ways or s
     }),
   )
   vi.stubGlobal("fetch", fetchMock)
-  const imported = await lookupUidLoadout(uid, weapons, signal)
+  const { preview: imported } = await lookupUidLoadout(uid, weapons, signal)
   expect(imported.weapons).toContain("mortalRopeDart")
   expect(imported.gearCount).toBe(0)
   const [build] = imported.exportValue.builds
@@ -119,6 +139,7 @@ it("validates the request and rejects gateway data and a response for a differen
 
 it.each([
   { status: 400, kind: "invalidUid", retryAfterSeconds: 0 },
+  { status: 403, kind: "unavailable", retryAfterSeconds: 0 },
   { status: 404, kind: "notFound", retryAfterSeconds: 0 },
   { status: 422, kind: "unavailable", retryAfterSeconds: 0 },
   { status: 429, kind: "retryLater", retryAfterSeconds: 2 },
@@ -137,6 +158,16 @@ it.each([
     await expect(lookupUidLoadout(uid, weapons, signal)).rejects.toMatchObject({ kind, retryAfterSeconds })
   },
 )
+it("treats tokenless success after a challenge as a public lookup", async () => {
+  const fetchMock = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ challenge: "private", code: "WBM0123456789AB" }, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ uid, region: "EU", gear: [], combatPlan }))
+  vi.stubGlobal("fetch", fetchMock)
+  const challenge = await lookupUidLoadout(uid, weapons, signal).catch(error => error)
+  await expect(lookupUidLoadout(uid, weapons, signal, challenge)).resolves.toMatchObject({ verified: false })
+})
+
 it("keeps the public code separate from the private challenge and remembers the grant per UID", async () => {
   const storage = new Map<string, string>()
   vi.stubGlobal("localStorage", {
@@ -162,7 +193,8 @@ it("keeps the public code separate from the private challenge and remembers the 
   await expect(lookupUidLoadout(uid, weapons, signal, challenge)).rejects.toMatchObject({ kind: "mismatch" })
   expect(storage.size).toBe(0)
   const verified = await lookupUidLoadout(uid, weapons, signal, challenge)
-  expect(JSON.stringify(verified.exportValue)).not.toMatch(/private|grant|verificationToken/)
+  expect(JSON.stringify(verified.preview.exportValue)).not.toMatch(/private|grant|verificationToken/)
+  expect(verified.verified).toBe(true)
   await lookupUidLoadout(uid, weapons, signal)
   await expect(lookupUidLoadout("123", weapons, signal)).rejects.toMatchObject({ kind: "notFound" })
   for (const [url] of fetchMock.mock.calls) expect(url.href).not.toMatch(/private|grant/)

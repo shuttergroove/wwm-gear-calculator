@@ -63,7 +63,10 @@ The Character sidebar keeps its own selection and reads saved builds,
 custom rotations, and stat profiles without reloading those stores or
 starting a calculation.
 The Main tab's stat profiles and applied stat, attunement, and build setup
-overrides also belong to the active character. Account sync uses the same
+overrides also belong to the active character. Food, endurance food, Script,
+and Divinecraft selections are likewise stored per character, device-locally:
+changing the active character reloads them, and they are not part of cloud or
+character backups or character profiles. Account sync uses the same
 data boundaries and legacy migration as the browser.
 See [Google Drive accounts and backups](google-drive-account.md).
 
@@ -505,12 +508,13 @@ types and equipment references in shared builds do not grant inventory access.
 Stored equipment references are preserved, but an item outside the current path's
 inventory is unavailable there until inventory sharing or its placement changes.
 
-Food, Script, and Divinecraft are parent-owned React state, initialized from
-persistent storage. The Main selectors, character-stat preparation, and rotation
-bundles consume the same selection snapshot; storage is only persistence.
-Character-stat memoization depends explicitly on stat overrides, settings
-(including weapons and breakthrough), equipped gear effects, resolved build
-setup, these three selections, and combat path. Path controls set eligibility and Inner Way picker grouping.
+Food, endurance food, Script, and Divinecraft are loadout-store state,
+initialized from the active character's persistent storage and reloaded when
+the active character changes. The Main selectors, character-stat preparation,
+and rotation bundles consume the same selection snapshot; storage is only
+persistence. Character-stat memoization depends explicitly on stat overrides,
+settings (including weapons and breakthrough), equipped gear effects, resolved
+build setup, these selections, and combat path. Path controls set eligibility and Inner Way picker grouping.
 The Build and Main pickers list Curated, Experimental, Others, and Passive only
 options in data-name order within each group. Every registered Inner Way is
 selectable on every path. Selection validity, tier
@@ -530,13 +534,11 @@ It renders seven tabs:
 6. Skill Editor
 7. Settings
 
-The Rotation Editor is loaded on demand, on the first visit to its tab, and stays
-mounted and hidden with CSS after that, which preserves its local state. It is
-deferred because it is the largest module in the application and, once the
-application resolves the active rotation's comparisons itself, has nothing left
-to do that the rest of the interface does not already have. It is absent from the
-idle preload of the other deferred tabs, which would hand back what deferring it
-saves.
+The shell preloads the Rotation Editor module during idle time, on pointer entry,
+or on tab focus. It mounts the editor only on the first visit, using the loaded
+module immediately or showing the tab placeholder until the import resolves.
+This lets the preview start without waiting for a Suspense retry. After that,
+the editor stays mounted and hidden with CSS to preserve its local state.
 
 Main, DPS Breakdown, and the simulation tab read the published rotation from
 `rotationStore`, which is a zustand store read with selectors. They render the
@@ -587,6 +589,44 @@ active build contributes gear stats, attunement, weapon and armor sets, bow/ring
 arsenal to calculations. The same
 viewed-versus-active distinction applies to rotations; an edited rotation
 publishes metrics globally only when it is also active.
+
+### Optional editor extension
+
+The public build has a generic, opt-in Discord sign-in route at
+\`#/internal\`. Set \`VITE_ACCESS_ORIGIN\` to the HTTPS access service origin
+without a trailing slash. Sign-in defaults to disabled. The authorized
+view request includes \`includeCdn=1\`. The service supplies \`cdnOrigin\`
+and is trusted to select the executable source. The host requires a distinct
+HTTPS origin and checks both module and pack URLs against it. The
+invitation is the only public entry point. Sign-in is independent of Drive
+and UID import. Save drafts before leaving. With browser remembering enabled,
+an allowlisted user can resume for up to 30 days. The sign-in service holds
+a Secure, HttpOnly, partitioned cookie. Only a non-secret expiry hint lives
+in local storage. On the invitation or plain rotation tab, the host restores
+access in the background through a credentialed session request. The service
+checks the exact editor origin, device expiry and current policy. The old
+first-party cookie needs one final top-level handoff to migrate. Other pages
+and shared links skip restoration. Sign-out revokes the remembered browser
+and clears the hint.
+
+\`src/access/redirect.ts\` consumes the return fragment before app startup.
+Only a short-lived redirect verifier uses session storage. The bearer lives
+in memory and goes exclusively to the configured access service. Host v1
+accepts one authorized \`rotation.editor\` action. Only opening the dialog
+requests the selected editor timeline with \`collectPlayback\` and loads the
+signed module. The extension receives a local snapshot of worker frames,
+resources, definitions, timings, and display helpers. When playback is
+requested the baseline also supplies the encounter level, target maxima,
+and cumulative damage at each scored hit. The total uses the same Mystic
+Vitality adjustment as DPS. Individual skills use the Breakdown tab's
+unscaled damage, component ownership, and category grouping. Seeking reads
+the last sample at or before the cursor. Selection changes
+dispose the old mount. No build, UID, Drive credentials or rotation rows go
+to the service. Logout, expiry and character changes clear access.
+
+Keep all extension code, localized labels, catalogs, assets, and release
+tools in the separate internal repository. Do not publish history containing
+an earlier in-tree implementation. Release from a clean public base.
 
 ### Combat timeline event limit
 
@@ -873,21 +913,13 @@ duration. Target HP follows explicit HP events or damage against a supplied
 maximum HP; otherwise it stays at the ordinary 99% default.
 
 Each rotation stores a `targetType` practice target selected from `data/boss.json`.
-That file is the single source for a target's display name, its `Dummy` or `Boss`
+That file is the single source for a target's display name, its `Dummy`, `Boss` or `Player`
 type, and its attack patterns. The removed `dummyAttack` flag is the former
 two-value form of this setting; a stored `true` migrates to `DummyAttack` and any
 other value to `Dummy`, so previously saved rotations keep their exact timeline.
 The timeline exposes the resolved target to data as the `targetType` requirement
 target, letting a definition gate itself on the encounter rather than on a
-skill ID. `vsBossDmg` applies for every practice target.
-
-Both `Dummy` and `DummyAttack` count as a boss, so the boss role is implicit
-rather than a property to test. A mechanic whose source says it works "against a
-boss" must therefore not gate itself on `targetType`, because matching `Boss`
-would exclude both dummies. Write such a mechanic unconditionally, exactly as
-`vsBossDmg` is applied. Reserve `targetType` for conditions that genuinely
-distinguish one practice target from another, such as a target that attacks or a
-target with a different resistance profile.
+skill ID. Player uses `vsPlayerDmg` and has no default HP or Qi. All dummy and boss profiles use `vsBossDmg`. Gate NPC-only actions, triggers and modifiers by negating the Player category. A Boss category check excludes dummies.
 
 The fight-start anchor is also the boundary for anything put on the target. The
 event loop sets one `battleStarted` boolean when it reaches the anchor; target
@@ -900,7 +932,9 @@ When the anchor names one action inside a step, the fight opens on that action's
 resolved time before damage or target-effect actions sharing that instant,
 including timed encounter effects and delayed follow-ups from other rows.
 Earlier events processed before the anchor remain prepull. Prepull damage markers
-remain in the timeline, but do not dispatch hit listeners, damage-outcome triggers,
+remain in the timeline. Damage and replay markers are skipped before combat
+ordering and hit resolution, so they consume no hit rolls, advance no expected
+outcome stacks, and do not dispatch hit listeners, damage-outcome triggers,
 hit counters, damage recordings, or on-hit recovery and resource rewards. This
 includes weapon-set buffs and Morale Chant's damage-triggered stacks. Direct skill
 self effects still apply. Each damage action reads the live battle state, so a
@@ -1226,6 +1260,38 @@ calculated group-owned rows as authoritative so structural rows cannot restore
 discarded contributions or replace summed weights. This reduces result/display
 work, not the cost of constructing the original probability event timeline.
 
+### Stat priority and combat feedback
+
+Each worker prepares the ordered hit IDs and timeline dependency checks once
+per immutable baseline for stat comparisons. A stat change that normally needs
+live combat can reuse an ordered hit sequence when every event that feeds
+back into later combat receives the same inputs. The worker baseline records
+hit identity, positive damage, healing per recipient, recovery and outcome
+rates. Scored hits use their existing action breakdowns. Only earlier hits
+need extra records. The comparison resolves hits again with the changed stats, including
+hits before the scoring anchor. The first mismatch discards the tentative
+sequence and runs the complete combat calculation.
+
+For linked outcome machines the baseline also records the conditional Affinity
+probabilities queried for each hit. Replay checks each queried state because
+equal average rates can hide different branch transitions. If the only target
+HP read is a direct Affinity requirement on Concentration, replay tracks
+target HP from the new damage and checks that the bonus remains identical
+at each hit. A changed bonus or branch probability requires a full rebuild.
+
+Prepull damage is absent from the resolved sequence. The battle boundary can
+differ from the scoring anchor. For Concentration comparisons with no other
+self HP requirements, incoming damage, healing actions or explicit HP changes,
+replay can track the player's HP too. It recalculates damage and leech at
+the current HP, caps recovery at maximum HP, then applies the recorded
+fractional cost after verifying the linked buff probabilities. Other cases
+still require identical recovery or a live rebuild.
+
+Merged timelines, changed Endurance capacity, automatic Qi, explicit HP,
+other target HP reads, damage listeners, accumulator snapshots and replay
+actions retain the existing calculation paths. The
+decision uses combat inputs and observed events, independent of preset names.
+
 ## Data previews
 
 A preview is a named set of alternate game records the user can select, letting a
@@ -1253,7 +1319,7 @@ record reads exactly as it would in `data/` and an omitted field is genuinely
 absent rather than inherited. A preview cannot introduce an Inner Way the shipped
 data does not define, which keeps the selectors enumerating the same names.
 
-The weapon-set records live in `gear-set/weapon.json`. The active calculation and its setup and Inner Way comparisons resolve the same preview. `system/resourceEvents.json` replaces resource events for the editor, worker and graduation presets. Rules with a `targetType` filter run only for the resolved target category, so attacking and stationary dummies share a rule. Preview-only triggered skills use `hideFromRotationEditor` to stay out of the cast picker.
+The weapon-set records live in `gear-set/weapon.json`. The active calculation and its setup and Inner Way comparisons resolve the same preview. `system/resourceEvents.json` replaces resource events for the editor, worker and graduation presets. Rules with a `targetType` filter run only for the resolved target category, so attacking and stationary dummies share a rule. A resource rule can register a setup trigger with its own cooldown. Its blockedBy field suppresses the resource grant while the named self buff is active. Resource-only periodic effects that restart on refresh use the same single pending tick schedule as DOTs, avoiding a full hour of queued events for training recovery. Preview-only triggered skills use `hideFromRotationEditor` to stay out of the cast picker.
 
 A shared Spring Might definition enables the optional `springMight` global debuff. Only effect rules marked `shared` enter its external fallback. Current ignores this setting. The local version temporarily replaces the fallback through the normal tracked-effect lifecycle.
 
@@ -1303,16 +1369,24 @@ same-origin session keys are left untouched.
 | Attunement overrides                            | `localStorage`, `wwm-attunement-overrides-v1`    |
 | Weapons and default ping                        | `localStorage`, `wwm-settings-session-v1`        |
 | Build setup overrides                           | `localStorage`, `wwm-build-setup-overrides-v1`   |
-| Food                                            | `localStorage`, `wwm-food-session-v1`            |
-| Divinecraft                                     | `localStorage`, `wwm-divinecraft-session-v1`     |
-| Script                                          | `localStorage`, `wwm-script-session-v1`          |
+| Food (per character)                            | `localStorage`, `wwm-food-session-v1`            |
+| Endurance food (per character)                  | `localStorage`, `wwm-endurance-food-session-v1`  |
+| Divinecraft (per character)                     | `localStorage`, `wwm-divinecraft-session-v1`     |
+| Script (per character)                          | `localStorage`, `wwm-script-session-v1`          |
 | Global buff/debuff controls                     | `localStorage`, `wwm-global-debuffs-session-v1`  |
 | Rotation list                                   | `localStorage`, `wwm-rotation-list-session-v1`   |
 | Active rotation IDs by combat path              | `localStorage`, `wwm-active-rotation-by-path-v1` |
 | Custom simulation percentiles                   | `localStorage`, `wwm-simulation-percentiles-v1`  |
 
-The former global active-build and active-rotation IDs migrate into the current
-combat path when that path has no saved selection in the new per-path maps.
+Setup-selection keys are character-scoped like the other workspace keys:
+non-default characters store them under `wwm-character/<id>/...`, while the
+default character keeps the plain keys. Once the initial roster is resolved,
+each existing character inherits any missing selections from the former global
+keys. If there is no default character, the migration removes the plain keys
+after copying them. A device-local marker (`wwm-character-setup-migrated-v1`)
+prevents later characters from inheriting these selections. The former global active-build
+and active-rotation IDs migrate into the current combat path when that path
+has no saved selection in the new per-path maps.
 A stored `empty` selection is discarded on read, from both the per-path maps and
 the former global keys. `empty` is the placeholder preset that paths without
 real builds or rotations point at, so a stored `empty` records that the path was
@@ -1369,6 +1443,14 @@ build review and import merge. For a busy response, the lookup observes
 `Retry-After` when available, with fallback waits when the browser cannot read
 the header.
 
+A public UID lookup goes directly to review. Only a 401 prompts verification.
+An unknown UID, blocked search, and hidden equipment share the same prompt.
+The private challenge stays in the dialog until the user confirms saving the
+displayed code and submits. A profile mismatch allows retry with the same
+challenge. Each replacement code requires fresh confirmation. Only a response
+with a new grant confirms verification. The browser stores grants per UID
+when storage is available.
+
 Official affix mappings also include relay-only records from the normal layer-zero
 `local/datamine/wwm-affixes.json` catalog for tiers 91, 96, and 100. Item roll pools
 omit zero-weight relay affixes, so they are not a complete source for import IDs.
@@ -1391,8 +1473,8 @@ battle-start records preserve explicit attachments when the editor reattaches th
 Character Profile export produces a versioned JSON snapshot containing only
 custom profiles. Each profile contains character and attunement override maps,
 Inner Ways, and final weapon-set/armor-set/bow-ring/arsenal selections. Food, Divinecraft,
-global buff/debuff controls, and Script controls remain independent
-session state and are not stored in character profiles.
+and Script controls remain per-character session state, and global buff/debuff
+controls remain session-wide; none are stored in character profiles.
 The implicit `Calculated` profile is reconstructed in the UI and is never
 persisted or exported. Import validates stat keys and setup shapes, discards
 unknown or non-finite override values, appends valid profiles, and remaps
@@ -1619,6 +1701,7 @@ The timeline owns mutable simulation state while it is being built:
 - active player buffs
 - active target debuffs
 - current target distance, initially 1m
+- optional rotation flag `distanceEvaluation`, enabled on presets and off when absent. Disabling it bypasses range misses while retaining movement, distance bonuses, and ordinary cast and interrupt rules.
 - absolute self HP initialized from calculated Max HP, plus its derived ratio
 - stacks, maximum stacks, and expirations
 - per-definition duration refresh behavior for stacked effects
@@ -1720,7 +1803,35 @@ cast-wide effects remain fixed even if an action in the cast later consumes the
 source stacks. A segmented timing modifier resolves `actionTime` separately for
 the original cast time and each original action time, allowing data-defined
 timing bands without skill-specific code. Casts record their start distance, and each action records its
-own distance snapshot. At each action, expired effects are pruned, requirements
+own distance snapshot. `skillMovement.ts` interpolates the current component's
+signed path and finds swept contact before scheduling actions. For sampled
+weapon bounds it checks relative motion at the union of pose and path
+times, splitting discontinuous phases before interpolation. A fixed
+attack can retain the separation at `hitboxAt` for every contact check
+while action states continue to report the player's current distance.
+A launched projectile uses this origin for its entire flight. Impact
+and linked grants can occur after the next cast starts. A target selection
+with multiple samples reuses the action requirement cache to retain
+eligibility until the later damage request, independently for each route.
+The timeline checks range before issuing a hit-dependent combo grant.
+A completed out-of-range attack can issue a miss follow-up at cast end.
+Contact can replace the remaining path with a local impact track. Teleports start
+discontinuous phases at a saved cast offset or a tracked effect's distance.
+Walking may occupy a defined interval between forced phases. Both swept
+and instantaneous checks expand the attack bounds by the selected target's
+optional `hitboxRadius` from `data/boss.json` unless the action selects
+only the target center (`targetCenterOnly`). The event loop
+samples absolute separation before dispatch. Each selected component or
+authored Delay bounds walking to its active duration. For a cast,
+`skillWalkWindow` resolves the executing action and phase against WDM
+movement evidence, then clips the window to the selected timing. The
+timeline exposes `row.walkSpeed` in m/s for the first eligible window,
+including manual Delays. Each later component resolves its own speed.
+The editor uses that result to show the cast's
+starting distance above its Move to or Stand Still control. The timeline
+supplies any inherited destination so an unedited step reflects the ongoing
+walk. Timeline checkpoints preserve the active path and walking
+goal. A manual Move replaces both. At each action, expired effects are pruned, requirements
 are checked, and the state
 snapshot is recorded before the action mutates state. Damage-triggered setup and
 Inner Way rules then run, followed by the action's trigger, periodic-effect
@@ -1794,7 +1905,7 @@ Inner Way, and tracked effects use the same path as Concentration's conditional
 recovery. Expected branches weight damage and recovery together; sampled runs
 use their rolled damage. HP is clamped before the following action resolves.
 Leech-bearing calculation inputs require live comparison resolution because
-changing attack damage can change subsequent HP conditions.
+changing attack damage can change subsequent HP conditions. The skill check follows timeline rows and their resolved modifiers so unused catalog skills preserve comparison reuse.
 
 ## Damage calculation
 
@@ -2177,6 +2288,20 @@ variant stats and recalculates damage-only recording payouts from their sources.
 This preserves live summation order and avoids rounding changes from applying
 an aggregate damage delta. Explicit target HP still forces a rebuild.
 
+When a damage listener triggers a replay, the payout retains the source action
+ID. For eligible stat variants the resolver looks up the damage just calculated
+for that source, including hits before the scoring window. Missing sources,
+multiple sources or changed combat feedback (including a hit becoming zero)
+force live resolution on this path. The ordinary stat resolver keeps no source
+damage map.
+
+During stat replay each hit can reuse the baseline Concentration probability
+only after all preceding hits have preserved combat feedback. Pre-anchor hits
+retain their own stacks. For mixed Concentration states the inactive and active
+Affinity rates must both match because the weighted rate alone does not
+determine the next Focus distribution. Missing probabilities or changed
+transitions force live resolution.
+
 Each worker keeps one ordered hit plan for stat-only comparisons on a
 reusable baseline timeline. The first request prepares the sequence from
 action snapshots. Later requests reuse it only when the recording-source
@@ -2325,9 +2450,13 @@ rows and calculated values, while a new draft is pending. `editorTimelinePreview
 maps retained controls to the latest draft step identities; removed steps become
 read-only until the replacement arrives. Repeated field edits preserve that identity.
 Only the initial load uses authored placeholders. A status notice marks stale values.
-Opening the editor or switching rotations schedules the preview on the next event
-loop turn. Further edits to the same rotation wait 100 ms to coalesce rapid changes.
-Cleanup cancels the pending request using the same key used to dispatch it.
+Opening the editor or switching rotations starts the preview in the selection
+effect. Main's worker baseline includes interrupt points and combo availability.
+The editor joins a pending baseline or reads a ready one only when the complete
+calculation fingerprint matches. A missing baseline or a result with merged hits
+requires a separate editor request. Further edits to the same rotation wait 100 ms
+to coalesce rapid changes. Cleanup ignores late results and cancels only the
+editor's own request, leaving Main's baseline available to other consumers.
 The existing deterministic worker calculates a complete
 baseline directly from authored input. As each cast or component locks its
 route and timing modifiers, the worker records elapsed interrupt times. The
@@ -2652,10 +2781,9 @@ survive the refresh. Main never displays comparison rows from a different baseli
 Staleness is the store's problem, not the caller's. A request is keyed by what
 it computes, so work overtaken by newer inputs resolves against inputs nothing
 reads any more, and the puller discards a result whose own request is no longer
-its current one. An editor preview is the exception that proves the rule: it is
-neither held nor shared, because a timeline for an earlier revision is worse than
-none, since the revision check would accept it as current. Each preview is
-therefore its own request.
+its current one. A matching baseline can serve a new editor selection. When a
+draft needs its own timeline, each revision gets a unique request key so a
+later edit cannot join an older calculation under the same rotation ID.
 
 A category's status is reported as the fraction of its variants that have
 settled, counting a dispatched variant as part-settled by the progress it
@@ -2823,8 +2951,8 @@ order, and accepted action snapshots retain their combat execution order.
 Event-invariant comparisons and simulations whose recording payout contains
 only replay actions
 reuse that timeline and recalculate each payout from their own resolved source
-damage. Precombat source hits resolve before settlement but remain excluded from
-combat totals. Simulations sample the complete sequence in execution order to
+damage. A prepull cast can supply a recording only through hits that land once
+combat starts. Simulations sample the complete resolved sequence in execution order to
 preserve random draws, then count only the original scoring window. Chance
 triggers and probabilistic hits keep live sampling. Healing, target-HP
 feedback, state-changing payouts, and the other
