@@ -42,6 +42,13 @@ export default defineConfig(({ command }) => ({
     {
       name: "deployment-version",
       generateBundle() {
+        // Shipped unhashed and unminified so the host can edit them in place.
+        if (liteEdition) {
+          for (const fileName of ["seo.css", "custom.css"]) {
+            const source = readFileSync(resolve(import.meta.dirname, "lite", fileName), "utf8")
+            this.emitFile({ type: "asset", fileName, source })
+          }
+        }
         this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ version: buildVersion }) })
       },
     },

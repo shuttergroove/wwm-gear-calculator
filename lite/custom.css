@@ -1,0 +1,29 @@
+/*
+ * Your own changes to the calculator's look. Rules here override the built-in styles,
+ * so you never need to edit the files in assets/.
+ * Remove the comment marks around an example to use it.
+ */
+
+/* Colours. light-dark(light theme, dark theme) */
+/*
+:root {
+  --bg: light-dark(#f4ebdd, #101112);
+  --surface: light-dark(#fff, #1c1d20);
+  --text: light-dark(#24262b, #f2eee7);
+  --primary: light-dark(#745021, #d4ac73);
+}
+*/
+
+/* Page title */
+/*
+.page-brand h1 {
+  font-size: 2rem;
+}
+*/
+
+/* Footer bar */
+/*
+.page-footer {
+  background: #151619;
+}
+*/

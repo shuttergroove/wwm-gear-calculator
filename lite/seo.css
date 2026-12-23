@@ -1,0 +1,32 @@
+/* The text section above the footer. Edit freely, then re-upload this file. */
+
+/* Keeps the text below the first screen while the calculator is still loading. */
+#root {
+  min-block-size: 100dvh;
+}
+
+.seo-content {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 60rem;
+  margin-inline: auto;
+  padding: 3rem 1rem;
+  color: var(--text);
+  line-height: 1.7;
+}
+
+.seo-content h2 {
+  margin-block: 2rem 0.75rem;
+  font-size: 1.5rem;
+  line-height: 1.3;
+}
+
+.seo-content h3 {
+  margin-block: 1.5rem 0.5rem;
+  font-size: 1.125rem;
+}
+
+.seo-content a {
+  color: inherit;
+  text-decoration: underline;
+}

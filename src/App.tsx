@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -141,6 +142,18 @@ function RotationEditorTab(props: ComponentProps<EditorModule["RotationEditorTab
 }
 
 const darkSchemeQuery = "(prefers-color-scheme: dark)"
+
+/** Shows the static search text from index.html above the footer, so it stays editable there. */
+function LiteSeoSlot() {
+  const slot = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const content = document.querySelector(".seo-content")
+    if (!content) return
+    slot.current?.append(content)
+    return () => document.body.append(content)
+  }, [])
+  return <div ref={slot} />
+}
 
 function subscribeToDarkScheme(callback: () => void) {
   const query = window.matchMedia(darkSchemeQuery)
@@ -1027,6 +1040,7 @@ function Workspace({
           </div>
         )}
       </div>
+      {liteEdition && <LiteSeoSlot />}
       <footer className="page-footer">
         {!liteEdition && <span>{t("ui.app.authorGreydustWwmIgnGreydustDiscord")}</span>}
         <div className="page-footer-policies">
