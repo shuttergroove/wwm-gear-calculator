@@ -715,7 +715,7 @@ function Workspace({
     appearance === "dark" || appearance === "original" || (appearance === "system" && systemPrefersDark)
   const nextAppearance = isDarkMode ? "light" : "dark"
   const appearanceToggleLabel = isDarkMode ? t("ui.app.appearanceLight") : t("ui.app.appearanceDark")
-  const projectLinks = (
+  const projectLinks = !liteEdition && (
     <div className="project-links">
       <a
         href="https://discord.gg/UtqAw8HaXA"
@@ -741,7 +741,7 @@ function Workspace({
       data-display-sizing={displaySizing}
       data-path-element={pathCategory(pathId)}
     >
-      <AccessDialog locale={locale} onReady={() => setActiveTab("rotations", { replace: true })} />
+      {!liteEdition && <AccessDialog locale={locale} onReady={() => setActiveTab("rotations", { replace: true })} />}
       <div className="page-content">
         <header className="page-header">
           <div className="page-brand">
@@ -1028,7 +1028,7 @@ function Workspace({
         )}
       </div>
       <footer className="page-footer">
-        <span>{t("ui.app.authorGreydustWwmIgnGreydustDiscord")}</span>
+        {!liteEdition && <span>{t("ui.app.authorGreydustWwmIgnGreydustDiscord")}</span>}
         <div className="page-footer-policies">
           <a href={liteEdition ? liteCopy.privacyUrl : `${import.meta.env.BASE_URL}privacy.html`} hrefLang="en">
             {t("ui.app.privacyPolicy")}
@@ -1042,12 +1042,14 @@ function Workspace({
             </a>
           )}
         </div>
-        <span className="page-footer-accuracy">
-          {t("ui.app.accuracyMatters")}{" "}
-          <a href="https://github.com/greydust/where-builds-meet/issues" target="_blank" rel="noreferrer">
-            {t("ui.app.reportAnyDamageDiscrepancy")}
-          </a>
-        </span>
+        {!liteEdition && (
+          <span className="page-footer-accuracy">
+            {t("ui.app.accuracyMatters")}{" "}
+            <a href="https://github.com/greydust/where-builds-meet/issues" target="_blank" rel="noreferrer">
+              {t("ui.app.reportAnyDamageDiscrepancy")}
+            </a>
+          </span>
+        )}
       </footer>
       <Dialog
         open={sharedBuildOffered}

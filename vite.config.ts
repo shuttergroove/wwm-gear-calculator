@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import react from "@vitejs/plugin-react"
@@ -27,7 +28,10 @@ export default defineConfig(({ command }) => ({
       name: "lite-edition-html",
       transformIndexHtml(html) {
         if (!liteEdition) return html
+        const seo = (name: string) => readFileSync(resolve(import.meta.dirname, "lite", name), "utf8")
         return html
+          .replace("</head>", () => `${seo("seo-head.html")}  </head>`)
+          .replace('<div id="root"></div>', () => `<div id="root"></div>\n${seo("seo-content.html")}`)
           .replace(/<title>[^<]*<\/title>/, `<title>${liteTitle}</title>`)
           .replace(
             /<meta name="description" content="[^"]*" \/>/,

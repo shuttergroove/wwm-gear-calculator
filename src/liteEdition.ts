@@ -19,9 +19,9 @@ export function liteTab(tab: WorkspaceTab): WorkspaceTab {
   }
 }
 
-/** English-only header copy for the lite edition; the footer keeps the author credit. */
+/** English-only header copy for the lite edition; the footer links to the source code. */
 export const liteCopy = {
-  title: "WWM Gear Calculator",
+  title: "Where Winds Meet Gear Calculator",
   intro:
     "Plan and optimize your Where Winds Meet gear with our gear calculator. Compare equipment stats, fine-tune attributes, and create your ideal character build.",
   documentTitle: "Where Winds Meet Gear Calculator - Optimize Your Build",
